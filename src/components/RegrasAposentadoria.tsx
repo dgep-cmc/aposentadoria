@@ -120,6 +120,14 @@ export default function RegrasAposentadoria() {
 
   // Projection Logic
   function projetar(server: any, regra: any): RuleResult {
+    if (regra.requiresPre2022 && server.dataIngressoSP > DATA_LIMITE_2021) {
+      return {
+        nome: regra.nome,
+        aplicavel: false,
+        motivo: "Ingresso posterior a 31/12/2021 (regra de transição exclusiva para servidores admitidos até 31/12/2021)."
+      };
+    }
+
     const projDate = new Date(server.inicioProjecao);
     const totalContrib = diffEmDias(server.dataIngressoSP, server.inicioProjecao) + server.averbRgps + server.averbSp - server.afastamentos;
     const totalSp = diffEmDias(server.dataIngressoSP, server.inicioProjecao) + server.averbSp - server.afastamentos;
@@ -168,7 +176,8 @@ export default function RegrasAposentadoria() {
   const REGRAS_DEF = [
     {
       nome: "Regra Geral (Art. 6º)",
-      proventos: () => "Média",
+      requiresPre2022: false,
+      proventos: () => "Média 60% + 2%/ano (Art. 15)",
       checker: (s: any, p: any, id: number) => 
         id >= (s.sexo === 'Masculino' ? 65 : 62) && 
         p.contrib >= 25 * 360 && 
@@ -177,9 +186,10 @@ export default function RegrasAposentadoria() {
     },
     {
       nome: "Pedágio 100% (Art. 11)",
-      proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade" : "Média",
+      requiresPre2022: true,
+      proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade e Paridade (Art. 11, § 2º, I)" : "100% da Média (Art. 11, § 2º, II)",
       checker: (s: any, p: any, id: number) => {
-        if (s.dataIngressoSP > new Date(2022, 0, 1)) return false;
+        if (s.dataIngressoSP > DATA_LIMITE_2021) return false;
         const minC = (s.sexo === 'Masculino' ? 35 : 30) * 360;
         const pedagio = Math.max(0, minC - s.tempoEm2022);
         return id >= (s.sexo === 'Masculino' ? 60 : 57) && 
@@ -190,7 +200,8 @@ export default function RegrasAposentadoria() {
     },
     {
       nome: "Regra de Pontos (Art. 10)",
-      proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade (Inciso I)" : "Média (Inciso II)",
+      requiresPre2022: true,
+      proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade e Paridade (Inciso I)" : "Média 60% + 2%/ano (Inciso II)",
       checker: (s: any, p: any, id: number) => {
         if (s.dataIngressoSP > DATA_LIMITE_2021) return false;
         const minId = s.dataIngressoSP <= DATA_LIMITE_2003 ? (s.sexo === 'Masculino' ? 65 : 62) : (s.sexo === 'Masculino' ? 62 : 57);
@@ -256,7 +267,13 @@ export default function RegrasAposentadoria() {
           if (integras.length > 0) {
             topRule = integras.sort((a, b) => (a.data?.getTime() || 0) - (b.data?.getTime() || 0))[0];
           } else {
-            topRule = aplicaveis.sort((a, b) => (a.data?.getTime() || 0) - (b.data?.getTime() || 0))[0];
+            topRule = aplicaveis.sort((a, b) => {
+              const diff = (a.data?.getTime() || 0) - (b.data?.getTime() || 0);
+              if (diff !== 0) return diff;
+              const aIs100 = a.proventos?.includes("100% da Média") ? 0 : 1;
+              const bIs100 = b.proventos?.includes("100% da Média") ? 0 : 1;
+              return aIs100 - bIs100;
+            })[0];
           }
           if (topRule) {
             topRule.isVantajosa = true;

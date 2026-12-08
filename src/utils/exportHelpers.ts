@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { UnifiedSimulation } from './simulationsStore';
 import { CMC_LOGO_BASE64, CMC_LOGO_ASPECT_RATIO } from './cmcLogo';
 import { getCareerDisplayName } from '../data/careers';
+import { construirCertidaoAPartirDeSimulacao } from './certidaoBuilder';
 
 // Common currency formatter helper
 const formatCurrency = (val: number | undefined): string => {
@@ -110,7 +111,22 @@ export function exportToPDF(
     format: 'a4'
   });
 
-  const activeRule = regrasResults.find((r: any) => r.isVantajosa);
+  const resumoAtual = construirCertidaoAPartirDeSimulacao(sim, { tipo: 'simulacao' });
+  const certCmcDias = resumoAtual.gradeTempo.tempoEstatutarioCMC.totalDias;
+  const certDeducoesDias =
+    (resumoAtual.gradeTempo.afastamentosSemVencimento.totalDias || 0) +
+    (resumoAtual.gradeTempo.penalidadesAdministrativas.totalDias || 0);
+  const certAverbadosPublicosDias = Math.max(
+    0,
+    resumoAtual.gradeTempo.tempoTotalServicoPublico.totalDias - certCmcDias + certDeducoesDias
+  );
+  const certAverbadosInssDias = resumoAtual.gradeTempo.tempoINSSPrivada.totalDias || 0;
+  const certTotalContribDias = resumoAtual.gradeTempo.tempoTotalServicoContribuicao.totalDias;
+
+  const activeRule =
+    (proventosResults?.regraAplicadaNome
+      ? regrasResults.find((r: any) => r.aplicavel && r.nome === proventosResults.regraAplicadaNome)
+      : null) || regrasResults.find((r: any) => r.isVantajosa);
   const endDate = (activeRule && activeRule.aplicavel && activeRule.data) ? new Date(activeRule.data) : new Date();
   if (sim.extensionMonths && sim.extensionMonths > 0) {
     endDate.setMonth(endDate.getMonth() + sim.extensionMonths);
@@ -118,9 +134,6 @@ export function exportToPDF(
   
   const adm = sim.ingressoCmc ? new Date(sim.ingressoCmc + 'T00:00:00') : new Date();
   const timeInDays = sim.ingressoCmc ? (endDate.getTime() - adm.getTime()) / (1000 * 60 * 60 * 24) : 0;
-  
-  const totalDiasSPConsolidado = Math.max(0, timeInDays + calculatedDiasSP - (sim.diasAfastamento || 0));
-  const totalDiasContribConsolidado = Math.max(0, timeInDays + calculatedDiasSP + calculatedDiasINSS - (sim.diasAfastamento || 0));
 
   // Top header bar com Logomarca Oficial CMC
   doc.setFillColor(255, 255, 255);
@@ -165,13 +178,19 @@ export function exportToPDF(
     22.5
   );
 
-  // Box 0: Server Identity Block
+  // Box 0: Server Identity Block (reflete exatamente os períodos atuais exibidos na tela)
   const serverDetailsGrid = [
     ['Servidor:', sim.nome || 'NÃO IDENTIFICADO', 'Matrícula:', sim.matricula || 'N/A'],
     ['Cargo Atual:', (getCareerDisplayName(sim.cargo || sim.selectedCareer) || 'N/A') + ' / ' + (sim.selectedLevel || ''), 'Gênero/Sexo:', sim.sexo || 'N/A'],
-    ['Data Nasc.:', formatDate(sim.dataNascimento), 'Admissão CMC:', formatDate(sim.ingressoCmc), ],
-    ['Tempo Município:', formatarTempoCompleto(Math.floor(totalDiasSPConsolidado)), 'Averbado (INSS):', formatarTempoCompleto(calculatedDiasINSS)],
-    ['Deduções/Afastam.:', formatarTempoCompleto(sim.diasAfastamento || 0), 'Total Consolidado:', formatarTempoCompleto(Math.floor(totalDiasContribConsolidado))]
+    ['Data Nasc.:', formatDate(sim.dataNascimento), 'Admissão CMC:', formatDate(sim.ingressoCmc)],
+    ['Tempo Atual CMC:', formatarTempoCompleto(certCmcDias), 'Público / Fícto / CLT:', formatarTempoCompleto(certAverbadosPublicosDias)],
+    ['Averbado (INSS):', formatarTempoCompleto(certAverbadosInssDias), 'Deduções/Afastam.:', formatarTempoCompleto(certDeducoesDias)],
+    [
+      'Total Atual Contrib.:',
+      formatarTempoCompleto(certTotalContribDias),
+      'Em 31/12/2021:',
+      `${resumoAtual.regrasTransitorias.tempoEm31Dez2021Anos} anos (${resumoAtual.marcos.diasAte31Dez2021.toLocaleString('pt-BR')} dias)`
+    ]
   ];
 
   if (sim.congelada) {
@@ -186,15 +205,15 @@ export function exportToPDF(
   autoTable(doc, {
     startY: 33,
     margin: { left: 15, right: 15 },
-    head: [[{ content: 'IDENTIFICAÇÃO DO SERVIDOR E TEMPOS DE CONTRIBUIÇÃO', colSpan: 4, styles: { halign: 'left', fillColor: [55, 65, 81] } }]],
+    head: [[{ content: `IDENTIFICAÇÃO DO SERVIDOR E PERÍODOS CONTRIBUTIVOS ATUAIS (REF.: ${resumoAtual.dataCertidao})`, colSpan: 4, styles: { halign: 'left', fillColor: [55, 65, 81] } }]],
     body: serverDetailsGrid,
     theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 2, font: 'Helvetica' },
+    styles: { fontSize: 7.5, cellPadding: 2, font: 'Helvetica' },
     columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 30 },
-      1: { cellWidth: 60 },
-      2: { fontStyle: 'bold', cellWidth: 30 },
-      3: { cellWidth: 60 }
+      0: { fontStyle: 'bold', cellWidth: 31 },
+      1: { cellWidth: 59 },
+      2: { fontStyle: 'bold', cellWidth: 32 },
+      3: { cellWidth: 58 }
     }
   });
 
@@ -229,20 +248,20 @@ export function exportToPDF(
       margin: { left: 15, right: 15 },
       head: [
         [{ content: `${regrasSecNum}. ELEGIBILIDADE E REGRAS DE TRANSIÇÃO (PREVIDÊNCIA IPMC)`, colSpan: 7, styles: { halign: 'left', fillColor: [0, 75, 141] } }],
-        ['Regra Previdenciária', 'Aplicável', 'Data Elegibilidade', 'Regência Legal', 'Idade Mín.', 'Pontos', 'Observações / Motivos impeditivos']
+        ['Regra Previdenciária', 'Aplicável', 'Data Elegibilidade', 'Cálculo de Proventos', 'Idade Prevista', 'Pontuação', 'Observações / Motivos impeditivos']
       ],
       body: rulesRows,
       theme: 'grid',
       styles: { fontSize: 7, cellPadding: 1.8, font: 'Helvetica' },
       headStyles: { fontStyle: 'bold', fillColor: [0, 75, 141] },
       columnStyles: {
-        0: { fontStyle: 'bold', cellWidth: 35 },
+        0: { fontStyle: 'bold', cellWidth: 32 },
         1: { cellWidth: 18 },
         2: { cellWidth: 18 },
-        3: { cellWidth: 18 },
-        4: { cellWidth: 32 },
-        5: { cellWidth: 19 },
-        6: { cellWidth: 40 }
+        3: { cellWidth: 28 },
+        4: { cellWidth: 28 },
+        5: { cellWidth: 18 },
+        6: { cellWidth: 38 }
       }
     });
   }
@@ -284,7 +303,10 @@ export function exportToPDF(
 
   // Box 3, 4, 5 e Anexo de Memória: somente se "Proventos" estiver habilitado
   if (showProventos) {
-    const hasOpt = proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0;
+    const proventoTipo: 'integralidade' | 'media_100' | 'media_cota' = proventosResults?.proventoTipo || 'media_cota';
+    const isIntegralidade = proventoTipo === 'integralidade' && !!proventosResults?.integralidadeDetails;
+    const isMedia100 = proventoTipo === 'media_100';
+    const hasOpt = !isIntegralidade && proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0;
     const totalGEToAdd = (showGE && geResults ? (geResults.totalFGs + geResults.totalStims) : 0);
   
   let proventosHeaders = ['Parâmetro de Cálculo', 'Valor Mensal Estimado'];
@@ -294,7 +316,27 @@ export function exportToPDF(
     1: { fontStyle: 'bold', halign: 'right', cellWidth: 60 }
   };
 
-  if (hasOpt) {
+  if (isIntegralidade) {
+    const det = proventosResults.integralidadeDetails;
+    proventosRows = [
+      ['Regra e Enquadramento Aplicados:', `${proventosResults.regraAplicadaNome || 'Transição'} (${proventosResults.regraProventosLabel || 'Integralidade e Paridade'})`],
+      ['Faixa Projetada na Elegibilidade:', `Faixa ${det.bandName}`],
+      ['Vencimento Básico da Faixa:', `R$ ${formatCurrency(det.base)}`],
+      ['Responsabilidade Técnica (30%):', `R$ ${formatCurrency(det.techVal)}`],
+      [`Adicional por Tempo de Serviço (${(det.atsPercent * 100).toFixed(0)}%):`, `R$ ${formatCurrency(det.atsVal)}`],
+    ];
+    if (det.carrGrat > 0) {
+      proventosRows.push(['Gratificação Inerente ao Cargo:', `R$ ${formatCurrency(det.carrGrat)}`]);
+    }
+    if (det.redutor > 0) {
+      proventosRows.push(['Redutor Teto Constitucional:', `- R$ ${formatCurrency(det.redutor)}`]);
+    }
+    proventosRows.push(['Provento Integral Base do Cargo Efetivo (100%):', `R$ ${formatCurrency(proventosResults.benefit)}`]);
+    if (totalGEToAdd > 0) {
+      proventosRows.push(['Plus Gratificação Especial Retributiva Incorporada (GE):', `R$ ${formatCurrency(totalGEToAdd)}`]);
+      proventosRows.push(['PROVENTOS FINAIS COMBINADOS (Integralidade + GE):', `R$ ${formatCurrency(proventosResults.benefit + totalGEToAdd)}`]);
+    }
+  } else if (hasOpt) {
     const opt = proventosResults.optimizationResult;
     proventosHeaders = ['Dimensão / Rubrica de Cálculo', 'Cenário Tradicional (Sem Exclusão)', 'Cenário Otimizado (Recomendado - §10)'];
     
@@ -304,7 +346,7 @@ export function exportToPDF(
     proventosRows = [
       ['Tempo considerado p/ Proporcionalidade:', formatarTempoCompleto(tradDays), formatarTempoCompleto(optDays)],
       ['Média Salarial Apurada:', `R$ ${formatCurrency(opt.originalAverage)}`, `R$ ${formatCurrency(opt.bestAverage)}`],
-      ['Alíquota Base / Coeficiente:', `${(opt.originalPerc * 100).toFixed(2)}%`, `${(opt.bestPerc * 100).toFixed(2)}% (perda de ${opt.bestK} m)`],
+      [isMedia100 ? 'Alíquota Fixa (Art. 11, § 2º, II):' : 'Alíquota Base / Coeficiente:', `${(opt.originalPerc * 100).toFixed(2)}%`, `${(opt.bestPerc * 100).toFixed(2)}% (desc. ${opt.bestK} m)`],
       ['Provento Mensal Básico:', `R$ ${formatCurrency(opt.originalBenefit)}`, `R$ ${formatCurrency(opt.bestBenefit)}`],
     ];
     if (totalGEToAdd > 0) {
@@ -322,12 +364,17 @@ export function exportToPDF(
     proventosRows = [
       ['Tempo considerado p/ Proporcionalidade:', formatarTempoCompleto(tradDays)],
       ['Média Salarial Geral Estimada (§2º, Art. 15 da L.C. 133/21):', `R$ ${formatCurrency(proventosResults.average)}`],
-      ['Alíquota Base / Cota Progressiva de Transição (LC 133/21):', `${(proventosResults.perc * 100).toFixed(2)}%`],
+      [
+        isMedia100
+          ? 'Alíquota Fixa (Pedágio 100% — Art. 11, § 2º, II):'
+          : 'Alíquota Base / Cota Progressiva de Transição (LC 133/21):',
+        `${(proventosResults.perc * 100).toFixed(2)}%`
+      ],
       ['Provento Mensal Básico Estimado (Média x Alíquota):', `R$ ${formatCurrency(proventosResults.benefit)}`],
     ];
     if (totalGEToAdd > 0) {
       proventosRows.push(['Plus Gratificação Especial Retributiva Incorporada (GE):', `R$ ${formatCurrency(totalGEToAdd)}`]);
-      proventosRows.push(['PROVENTOS FINAIS COMBINADOS EXERCÍCIO (Média Cota + GE):', `R$ ${formatCurrency(proventosResults.benefit + totalGEToAdd)}`]);
+      proventosRows.push(['PROVENTOS FINAIS COMBINADOS EXERCÍCIO (Média x Alíquota + GE):', `R$ ${formatCurrency(proventosResults.benefit + totalGEToAdd)}`]);
     }
   }
 
@@ -423,7 +470,7 @@ export function exportToPDF(
   }
 
   // Box 5: PROSPECÇÃO DE TRABALHO ADICIONAL [Moved here second!]
-  const totalDays = timeInDays + calculatedDiasINSS + calculatedDiasSP;
+  const totalDays = timeInDays + calculatedDiasINSS + calculatedDiasSP - (sim.diasAfastamento || 0);
   const yearsTotalBase = (totalDays / 365.25) - ((sim.extensionMonths || 0) / 12);
 
   const selectedExt = sim.extensionMonths || 0;
@@ -433,76 +480,157 @@ export function exportToPDF(
     extScenarios.sort((a, b) => a - b);
   }
 
-  const projectionRows = extScenarios.map((ext: number) => {
-    const yearsTotalOriginalExt = yearsTotalBase + (ext / 12);
-    let percOriginalExt = 0.60;
-    if (sim.ingressoCmc) {
-      percOriginalExt = 0.60 + (yearsTotalOriginalExt > 20 ? (Math.floor(yearsTotalOriginalExt) - 20) * 0.02 : 0);
-      percOriginalExt = Math.min(Math.max(percOriginalExt, 0.60), 1.0);
-    }
-    const benefitOriginalExt = proventosResults.average * percOriginalExt;
-
-    const yearsTotalOptimizedExt = Math.max(0, yearsTotalOriginalExt - (proventosResults.optimizationResult?.bestK || 0) / 12);
-    let percOptimizedExt = 0.60;
-    if (sim.ingressoCmc) {
-      percOptimizedExt = 0.60 + (yearsTotalOptimizedExt > 20 ? (Math.floor(yearsTotalOptimizedExt) - 20) * 0.02 : 0);
-      percOptimizedExt = Math.min(Math.max(percOptimizedExt, 0.60), 1.0);
-    }
-    const benefitOptimizedExt = (proventosResults.optimizationResult?.bestAverage || proventosResults.average) * percOptimizedExt;
-    const diffValue = benefitOptimizedExt - benefitOriginalExt;
-
-    const isSelected = ext === selectedExt;
-    let label = '';
-    if (ext === 0) {
-      label = isSelected ? 'Elegibilidade Imediata (Cenário Ativo)' : 'Elegibilidade Imediata';
-    } else {
-      const anos = ext / 12;
-      const anosStr = Number.isInteger(anos) ? `${anos} ${anos === 1 ? 'ano' : 'anos'}` : `${ext} meses`;
-      label = isSelected 
-        ? `+ ${anosStr} de trabalho (Cenário Ativo)`
-        : `+ ${anosStr} de trabalho adicional`;
-    }
-    if (isSelected) {
-      label = '★ ' + label;
-    }
-
-    return [
-      label,
-      `${(percOriginalExt * 100).toFixed(0)}%`,
-      `R$ ${formatCurrency(benefitOriginalExt)}`,
-      `R$ ${formatCurrency(benefitOptimizedExt)}`,
-      `+ R$ ${formatCurrency(diffValue)}`
-    ];
-  });
-
   const projSecNum = secNum++;
-  autoTable(doc, {
-    startY: (doc as any).lastAutoTable.finalY + 6,
-    margin: { left: 15, right: 15 },
-    head: [
-      [{ content: `${projSecNum}. PROSPECÇÃO DE FUTURO: IMPACTO DE CONTINUAR TRABALHANDO MAIS TEMPO`, colSpan: 5, styles: { halign: 'left', fillColor: [5, 150, 105] } }],
-      ['Tempo de Serviço Adicional', 'Quota Coeficiente', 'Proventos Sem Descarte', 'Proventos Com Descarte (§10)', 'Ganho Líquido Otimizado']
-    ],
-    body: projectionRows,
-    theme: 'grid',
-    styles: { fontSize: 7, cellPadding: 1.8, font: 'Helvetica' },
-    headStyles: { fontStyle: 'bold', fillColor: [5, 150, 105] },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 50 },
-      1: { halign: 'center', cellWidth: 25 },
-      2: { halign: 'right', cellWidth: 35 },
-      3: { halign: 'right', cellWidth: 35 },
-      4: { fontStyle: 'bold', halign: 'right', cellWidth: 35, textColor: [79, 70, 229] }
-    },
-    didParseCell: (data: any) => {
-      const cellText = String(data.cell.text || '');
-      if (cellText.includes('★') || (data.row.raw && String(data.row.raw[0]).includes('★'))) {
-        data.cell.styles.fillColor = [254, 243, 199]; // light amber bg for selected row
-        data.cell.styles.textColor = [120, 53, 4]; // dark amber text
-        data.cell.styles.fontStyle = 'bold';
+  let chartProjs: { ext: number; semDescarte: number; comDescarte: number }[] = [];
+
+  if (isIntegralidade && Array.isArray(proventosResults.integralidadeProjection)) {
+    const intRows = proventosResults.integralidadeProjection.map((p: any) => {
+      const isSelected = p.ext === selectedExt;
+      let label = '';
+      if (p.ext === 0) {
+        label = isSelected ? 'Elegibilidade Imediata (Cenário Ativo)' : 'Elegibilidade Imediata';
+      } else {
+        const anos = p.ext / 12;
+        const anosStr = Number.isInteger(anos) ? `${anos} ${anos === 1 ? 'ano' : 'anos'}` : `${p.ext} meses`;
+        label = isSelected ? `+ ${anosStr} de trabalho (Cenário Ativo)` : `+ ${anosStr} de trabalho adicional`;
       }
-    }
-  });
+      if (isSelected) label = '★ ' + label;
+
+      return [
+        label,
+        `Faixa ${p.bandName} / ATS ${(p.atsPercent * 100).toFixed(0)}%`,
+        `R$ ${formatCurrency(p.benefit)}`,
+        `R$ ${formatCurrency(p.benefit + totalGEToAdd)}`
+      ];
+    });
+
+    autoTable(doc, {
+      startY: (doc as any).lastAutoTable.finalY + 6,
+      margin: { left: 15, right: 15 },
+      head: [
+        [{ content: `${projSecNum}. PROSPECÇÃO DE FUTURO: EVOLUÇÃO DA INTEGRALIDADE (CARREIRA E ATS)`, colSpan: 4, styles: { halign: 'left', fillColor: [5, 150, 105] } }],
+        ['Tempo de Serviço Adicional', 'Faixa / ATS Projetados', 'Provento Integral Base (100%)', 'Provento Total com GE']
+      ],
+      body: intRows,
+      theme: 'grid',
+      styles: { fontSize: 7, cellPadding: 1.8, font: 'Helvetica' },
+      headStyles: { fontStyle: 'bold', fillColor: [5, 150, 105] },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 55 },
+        1: { halign: 'center', cellWidth: 45 },
+        2: { halign: 'right', cellWidth: 40 },
+        3: { fontStyle: 'bold', halign: 'right', cellWidth: 40 }
+      },
+      didParseCell: (data: any) => {
+        const cellText = String(data.cell.text || '');
+        if (cellText.includes('★') || (data.row.raw && String(data.row.raw[0]).includes('★'))) {
+          data.cell.styles.fillColor = [254, 243, 199];
+          data.cell.styles.textColor = [120, 53, 4];
+          data.cell.styles.fontStyle = 'bold';
+        }
+      }
+    });
+
+    chartProjs = proventosResults.integralidadeProjection.map((p: any) => ({
+      ext: p.ext,
+      semDescarte: p.benefit + totalGEToAdd,
+      comDescarte: p.benefit + totalGEToAdd
+    }));
+  } else {
+    const projectionRows = extScenarios.map((ext: number) => {
+      const yearsTotalOriginalExt = yearsTotalBase + (ext / 12);
+      let percOriginalExt = isMedia100 ? 1.0 : 0.60;
+      if (!isMedia100 && sim.ingressoCmc) {
+        percOriginalExt = 0.60 + (yearsTotalOriginalExt > 20 ? (Math.floor(yearsTotalOriginalExt) - 20) * 0.02 : 0);
+        percOriginalExt = Math.min(Math.max(percOriginalExt, 0.60), 1.0);
+      }
+      const benefitOriginalExt = proventosResults.average * percOriginalExt;
+
+      const yearsTotalOptimizedExt = Math.max(0, yearsTotalOriginalExt - (proventosResults.optimizationResult?.bestK || 0) / 12);
+      let percOptimizedExt = isMedia100 ? 1.0 : 0.60;
+      if (!isMedia100 && sim.ingressoCmc) {
+        percOptimizedExt = 0.60 + (yearsTotalOptimizedExt > 20 ? (Math.floor(yearsTotalOptimizedExt) - 20) * 0.02 : 0);
+        percOptimizedExt = Math.min(Math.max(percOptimizedExt, 0.60), 1.0);
+      }
+      const benefitOptimizedExt = (proventosResults.optimizationResult?.bestAverage || proventosResults.average) * percOptimizedExt;
+      const diffValue = benefitOptimizedExt - benefitOriginalExt;
+
+      const isSelected = ext === selectedExt;
+      let label = '';
+      if (ext === 0) {
+        label = isSelected ? 'Elegibilidade Imediata (Cenário Ativo)' : 'Elegibilidade Imediata';
+      } else {
+        const anos = ext / 12;
+        const anosStr = Number.isInteger(anos) ? `${anos} ${anos === 1 ? 'ano' : 'anos'}` : `${ext} meses`;
+        label = isSelected 
+          ? `+ ${anosStr} de trabalho (Cenário Ativo)`
+          : `+ ${anosStr} de trabalho adicional`;
+      }
+      if (isSelected) {
+        label = '★ ' + label;
+      }
+
+      return [
+        label,
+        `${(percOriginalExt * 100).toFixed(0)}%`,
+        `R$ ${formatCurrency(benefitOriginalExt)}`,
+        `R$ ${formatCurrency(benefitOptimizedExt)}`,
+        `+ R$ ${formatCurrency(diffValue)}`
+      ];
+    });
+
+    autoTable(doc, {
+      startY: (doc as any).lastAutoTable.finalY + 6,
+      margin: { left: 15, right: 15 },
+      head: [
+        [{ content: `${projSecNum}. PROSPECÇÃO DE FUTURO: IMPACTO DE CONTINUAR TRABALHANDO MAIS TEMPO`, colSpan: 5, styles: { halign: 'left', fillColor: [5, 150, 105] } }],
+        ['Tempo de Serviço Adicional', isMedia100 ? 'Alíquota Fixa' : 'Quota Coeficiente', 'Proventos Sem Descarte', 'Proventos Com Descarte (§10)', 'Ganho Líquido Otimizado']
+      ],
+      body: projectionRows,
+      theme: 'grid',
+      styles: { fontSize: 7, cellPadding: 1.8, font: 'Helvetica' },
+      headStyles: { fontStyle: 'bold', fillColor: [5, 150, 105] },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 50 },
+        1: { halign: 'center', cellWidth: 25 },
+        2: { halign: 'right', cellWidth: 35 },
+        3: { halign: 'right', cellWidth: 35 },
+        4: { fontStyle: 'bold', halign: 'right', cellWidth: 35, textColor: [79, 70, 229] }
+      },
+      didParseCell: (data: any) => {
+        const cellText = String(data.cell.text || '');
+        if (cellText.includes('★') || (data.row.raw && String(data.row.raw[0]).includes('★'))) {
+          data.cell.styles.fillColor = [254, 243, 199]; // light amber bg for selected row
+          data.cell.styles.textColor = [120, 53, 4]; // dark amber text
+          data.cell.styles.fontStyle = 'bold';
+        }
+      }
+    });
+
+    chartProjs = extScenarios.map(ext => {
+      const yearsTotalOriginalExt = yearsTotalBase + (ext / 12);
+      let percOriginalExt = isMedia100 ? 1.0 : 0.60;
+      if (!isMedia100 && sim.ingressoCmc) {
+        percOriginalExt = 0.60 + (yearsTotalOriginalExt > 20 ? (Math.floor(yearsTotalOriginalExt) - 20) * 0.02 : 0);
+        percOriginalExt = Math.min(Math.max(percOriginalExt, 0.60), 1.0);
+      }
+      const benefitOriginalExt = proventosResults.average * percOriginalExt;
+
+      const yearsTotalOptimizedExt = Math.max(0, yearsTotalOriginalExt - (proventosResults.optimizationResult?.bestK || 0) / 12);
+      let percOptimizedExt = isMedia100 ? 1.0 : 0.60;
+      if (!isMedia100 && sim.ingressoCmc) {
+        percOptimizedExt = 0.60 + (yearsTotalOptimizedExt > 20 ? (Math.floor(yearsTotalOptimizedExt) - 20) * 0.02 : 0);
+        percOptimizedExt = Math.min(Math.max(percOptimizedExt, 0.60), 1.0);
+      }
+      const benefitOptimizedExt = (proventosResults.optimizationResult?.bestAverage || proventosResults.average) * percOptimizedExt;
+
+      return {
+        ext,
+        semDescarte: benefitOriginalExt + totalGEToAdd,
+        comDescarte: benefitOptimizedExt + totalGEToAdd
+      };
+    });
+  }
 
   // DRAW VECTOR CHART FOR FUTURE PROSPERITY DIRECTLY IN THE PDF
   let currentChartY = (doc as any).lastAutoTable.finalY + 8;
@@ -533,31 +661,6 @@ export function exportToPDF(
   doc.setLineWidth(0.3);
   doc.rect(plotX, plotY, plotW, plotH, 'D');
 
-  // Compute points values (including GE)
-  const chartProjs = extScenarios.map(ext => {
-    const yearsTotalOriginalExt = yearsTotalBase + (ext / 12);
-    let percOriginalExt = 0.60;
-    if (sim.ingressoCmc) {
-      percOriginalExt = 0.60 + (yearsTotalOriginalExt > 20 ? (Math.floor(yearsTotalOriginalExt) - 20) * 0.02 : 0);
-      percOriginalExt = Math.min(Math.max(percOriginalExt, 0.60), 1.0);
-    }
-    const benefitOriginalExt = proventosResults.average * percOriginalExt;
-
-    const yearsTotalOptimizedExt = Math.max(0, yearsTotalOriginalExt - (proventosResults.optimizationResult?.bestK || 0) / 12);
-    let percOptimizedExt = 0.60;
-    if (sim.ingressoCmc) {
-      percOptimizedExt = 0.60 + (yearsTotalOptimizedExt > 20 ? (Math.floor(yearsTotalOptimizedExt) - 20) * 0.02 : 0);
-      percOptimizedExt = Math.min(Math.max(percOptimizedExt, 0.60), 1.0);
-    }
-    const benefitOptimizedExt = (proventosResults.optimizationResult?.bestAverage || proventosResults.average) * percOptimizedExt;
-
-    return {
-      ext,
-      semDescarte: benefitOriginalExt + totalGEToAdd,
-      comDescarte: benefitOptimizedExt + totalGEToAdd
-    };
-  });
-
   const chartVals = chartProjs.flatMap(p => [p.semDescarte, p.comDescarte]);
   const maxCVal = Math.max(...chartVals);
   const minCVal = Math.min(...chartVals);
@@ -566,7 +669,7 @@ export function exportToPDF(
   const chartMaxY = maxCVal + valRange * 0.1;
 
   // Coordinate mapping helper methods
-  const getChartX = (idx: number) => plotX + (idx * plotW) / (chartProjs.length - 1);
+  const getChartX = (idx: number) => plotX + (idx * plotW) / (Math.max(1, chartProjs.length - 1));
   const getChartY = (val: number) => {
     const r = chartMaxY - chartMinY;
     if (r === 0) return plotY + plotH / 2;
@@ -588,20 +691,26 @@ export function exportToPDF(
     doc.text(`R$ ${Math.round(rVal).toLocaleString('pt-BR')}`, plotX - 2.5, rY + 1.2, { align: 'right' });
   });
 
-  // Draw Traditional Line
-  doc.setLineWidth(0.5);
-  doc.setDrawColor(148, 163, 184);
-  for (let idx = 0; idx < chartProjs.length - 1; idx++) {
-    const x1 = getChartX(idx);
-    const y1 = getChartY(chartProjs[idx].semDescarte);
-    const x2 = getChartX(idx + 1);
-    const y2 = getChartY(chartProjs[idx + 1].semDescarte);
-    doc.line(x1, y1, x2, y2);
+  if (!isIntegralidade) {
+    // Draw Traditional Line
+    doc.setLineWidth(0.5);
+    doc.setDrawColor(148, 163, 184);
+    for (let idx = 0; idx < chartProjs.length - 1; idx++) {
+      const x1 = getChartX(idx);
+      const y1 = getChartY(chartProjs[idx].semDescarte);
+      const x2 = getChartX(idx + 1);
+      const y2 = getChartY(chartProjs[idx + 1].semDescarte);
+      doc.line(x1, y1, x2, y2);
+    }
   }
 
-  // Draw Optimized Line
+  // Draw Primary/Optimized Line
   doc.setLineWidth(1.1);
-  doc.setDrawColor(79, 70, 229);
+  if (isIntegralidade) {
+    doc.setDrawColor(5, 150, 105);
+  } else {
+    doc.setDrawColor(79, 70, 229);
+  }
   for (let idx = 0; idx < chartProjs.length - 1; idx++) {
     const x1 = getChartX(idx);
     const y1 = getChartY(chartProjs[idx].comDescarte);
@@ -616,15 +725,19 @@ export function exportToPDF(
     const cySem = getChartY(p.semDescarte);
     const cyCom = getChartY(p.comDescarte);
 
-    // Traditional points circles
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(148, 163, 184);
-    doc.setLineWidth(0.4);
-    doc.circle(cx, cySem, 0.8, 'FD');
+    if (!isIntegralidade) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.4);
+      doc.circle(cx, cySem, 0.8, 'FD');
+    }
 
-    // Optimized points circles
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(79, 70, 229);
+    if (isIntegralidade) {
+      doc.setDrawColor(5, 150, 105);
+    } else {
+      doc.setDrawColor(79, 70, 229);
+    }
     doc.setLineWidth(0.7);
     doc.circle(cx, cyCom, 1.1, 'FD');
 
@@ -655,15 +768,22 @@ export function exportToPDF(
   doc.setFontSize(6);
   doc.setTextColor(71, 85, 105);
 
-  doc.setLineWidth(0.5);
-  doc.setDrawColor(148, 163, 184);
-  doc.line(42, legendY, 52, legendY);
-  doc.text('Cenário Tradicional (Sem descartes)', 54, legendY + 1.5);
+  if (isIntegralidade) {
+    doc.setLineWidth(1.1);
+    doc.setDrawColor(5, 150, 105);
+    doc.line(70, legendY, 80, legendY);
+    doc.text('Provento Integral Projetado (100% da Remuneração Efetiva)', 82, legendY + 1.5);
+  } else {
+    doc.setLineWidth(0.5);
+    doc.setDrawColor(148, 163, 184);
+    doc.line(42, legendY, 52, legendY);
+    doc.text('Cenário Tradicional (Sem descartes)', 54, legendY + 1.5);
 
-  doc.setLineWidth(1.1);
-  doc.setDrawColor(79, 70, 229);
-  doc.line(110, legendY, 120, legendY);
-  doc.text('Cenário Otimizado Recomendado (Com descartes §10)', 122, legendY + 1.5);
+    doc.setLineWidth(1.1);
+    doc.setDrawColor(79, 70, 229);
+    doc.line(110, legendY, 120, legendY);
+    doc.text('Cenário Otimizado Recomendado (Com descartes §10)', 122, legendY + 1.5);
+  }
 
   // Set the height after the graph
   (doc as any).lastAutoTable = (doc as any).lastAutoTable || {};
@@ -841,20 +961,20 @@ export function exportToExcel(
   addRow([showProventos ? 'Relatório Analítico de Proventos Consolidados' : 'Relatório Analítico de Datas, Tempos e Elegibilidade']);
   addRow(['Data de Emissão:', new Date().toLocaleString('pt-BR')]);
 
-  const activeRule = regrasResults.find((r: any) => r.isVantajosa);
-  const endDate = (activeRule && activeRule.aplicavel && activeRule.data) ? new Date(activeRule.data) : new Date();
-  if (sim.extensionMonths && sim.extensionMonths > 0) {
-    endDate.setMonth(endDate.getMonth() + sim.extensionMonths);
-  }
-  
-  const adm = sim.ingressoCmc ? new Date(sim.ingressoCmc + 'T00:00:00') : new Date();
-  const timeInDays = sim.ingressoCmc ? (endDate.getTime() - adm.getTime()) / (1000 * 60 * 60 * 24) : 0;
-  
-  const totalDiasSPConsolidado = Math.max(0, timeInDays + calculatedDiasSP - (sim.diasAfastamento || 0));
-  const totalDiasContribConsolidado = Math.max(0, timeInDays + calculatedDiasSP + calculatedDiasINSS - (sim.diasAfastamento || 0));
+  const resumoAtualCsv = construirCertidaoAPartirDeSimulacao(sim, { tipo: 'simulacao' });
+  const certCmcDiasCsv = resumoAtualCsv.gradeTempo.tempoEstatutarioCMC.totalDias;
+  const certDeducoesDiasCsv =
+    (resumoAtualCsv.gradeTempo.afastamentosSemVencimento.totalDias || 0) +
+    (resumoAtualCsv.gradeTempo.penalidadesAdministrativas.totalDias || 0);
+  const certAverbadosPublicosDiasCsv = Math.max(
+    0,
+    resumoAtualCsv.gradeTempo.tempoTotalServicoPublico.totalDias - certCmcDiasCsv + certDeducoesDiasCsv
+  );
+  const certAverbadosInssDiasCsv = resumoAtualCsv.gradeTempo.tempoINSSPrivada.totalDias || 0;
+  const certTotalContribDiasCsv = resumoAtualCsv.gradeTempo.tempoTotalServicoContribuicao.totalDias;
 
   // Section: Identification
-  addSection('DADOS IDENTIFICADORES DO SERVIDOR');
+  addSection(`DADOS IDENTIFICADORES DO SERVIDOR E PERÍODOS ATUAIS (REF.: ${resumoAtualCsv.dataCertidao})`);
   addRow(['Campo', 'Valor Detalhado']);
   addRow(['Nome Completo', sim.nome || 'NÃO IDENTIFICADO']);
   addRow(['Matrícula Funcional', sim.matricula || 'N/A']);
@@ -863,18 +983,19 @@ export function exportToExcel(
   addRow(['Gênero / Sexo Biológico', sim.sexo || 'N/A']);
   addRow(['Data de Nascimento', formatDate(sim.dataNascimento)]);
   addRow(['Data de Admissão (CMC/SP)', formatDate(sim.ingressoCmc)]);
-  addRow(['Tempo de Câmara/Exercício Efetivo (Dias)', String(Math.floor(timeInDays))]);
-  addRow(['Tempo de Câmara/Exercício Efetivo (Anos, Meses, Dias)', formatarTempoCompleto(Math.floor(timeInDays))]);
-  addRow(['Tempo Consolidado no Município (PMC/SP Efetivo) (Dias)', String(Math.floor(totalDiasSPConsolidado))]);
-  addRow(['Tempo Consolidado no Município (PMC/SP Efetivo) (Anos, Meses, Dias)', formatarTempoCompleto(Math.floor(totalDiasSPConsolidado))]);
-  addRow(['Tempo Total Averbações/INSS (Dias)', String(calculatedDiasINSS)]);
-  addRow(['Tempo Total Averbações/INSS (Anos, Meses, Dias)', formatarTempoCompleto(calculatedDiasINSS)]);
-  if (sim.diasAfastamento && sim.diasAfastamento > 0) {
-    addRow(['Afastamentos / Deduções (Dias)', String(sim.diasAfastamento)]);
-    addRow(['Afastamentos / Deduções (Anos, Meses, Dias)', formatarTempoCompleto(sim.diasAfastamento)]);
+  addRow(['Tempo Atual na Câmara (CMC) (Dias)', String(certCmcDiasCsv)]);
+  addRow(['Tempo Atual na Câmara (CMC) (Anos, Meses, Dias)', formatarTempoCompleto(certCmcDiasCsv)]);
+  addRow(['Tempo Público / Fícto / CLT (Dias)', String(certAverbadosPublicosDiasCsv)]);
+  addRow(['Tempo Público / Fícto / CLT (Anos, Meses, Dias)', formatarTempoCompleto(certAverbadosPublicosDiasCsv)]);
+  addRow(['Tempo Privado Averbado (INSS) (Dias)', String(certAverbadosInssDiasCsv)]);
+  addRow(['Tempo Privado Averbado (INSS) (Anos, Meses, Dias)', formatarTempoCompleto(certAverbadosInssDiasCsv)]);
+  if (certDeducoesDiasCsv > 0) {
+    addRow(['Afastamentos / Deduções (Dias)', String(certDeducoesDiasCsv)]);
+    addRow(['Afastamentos / Deduções (Anos, Meses, Dias)', formatarTempoCompleto(certDeducoesDiasCsv)]);
   }
-  addRow(['Tempo Total de Contribuição Consolidado (Dias)', String(Math.floor(totalDiasContribConsolidado))]);
-  addRow(['Tempo Total de Contribuição Consolidado (Anos, Meses, Dias)', formatarTempoCompleto(Math.floor(totalDiasContribConsolidado))]);
+  addRow(['Tempo Total Atual de Contribuição (Dias)', String(certTotalContribDiasCsv)]);
+  addRow(['Tempo Total Atual de Contribuição (Anos, Meses, Dias)', formatarTempoCompleto(certTotalContribDiasCsv)]);
+  addRow(['Saldo de Contribuição em 31/12/2021', `${resumoAtualCsv.regrasTransitorias.tempoEm31Dez2021Anos} anos (${resumoAtualCsv.marcos.diasAte31Dez2021.toLocaleString('pt-BR')} dias)`]);
 
   // Section: IPMC Regras Previdenciárias
   if (showRegras) {
@@ -912,26 +1033,47 @@ export function exportToExcel(
 
   // Section: Financial Results Summary (somente quando proventos estiver ativado)
   if (showProventos) {
+  const proventoTipoCsv: 'integralidade' | 'media_100' | 'media_cota' = proventosResults?.proventoTipo || 'media_cota';
+  const isIntegralidadeCsv = proventoTipoCsv === 'integralidade' && !!proventosResults?.integralidadeDetails;
+  const isMedia100Csv = proventoTipoCsv === 'media_100';
   const totalGEToAdd = (showGE && geResults ? (geResults.totalFGs + geResults.totalStims) : 0);
+
   addSection(`${secNum++}. SÍNTESE MATRICIAL DE PROVENTOS PREVIDENCIÁRIOS`);
   addRow(['Variável de Cálculo Previdenciário', 'Resultado Apurado (R$ ou %)']);
-  addRow(['Média Salarial Apurada Geral', formatCurrency(proventosResults.average)]);
-  addRow(['Multiplicador de Alíquota (Cota Progressiva)', `${(proventosResults.perc * 100).toFixed(2)}%`]);
-  addRow(['Valor de Proventos Básicos (Cota)', formatCurrency(proventosResults.benefit)]);
+  addRow(['Regra Aplicada', `${proventosResults?.regraAplicadaNome || 'Regra Geral (Art. 6º)'} — ${proventosResults?.regraProventosLabel || 'Média'}`]);
+
+  if (isIntegralidadeCsv) {
+    const det = proventosResults.integralidadeDetails;
+    addRow(['Faixa Projetada na Elegibilidade', `Faixa ${det.bandName}`]);
+    addRow(['Vencimento Básico da Faixa', formatCurrency(det.base)]);
+    addRow(['Responsabilidade Técnica (30%)', formatCurrency(det.techVal)]);
+    addRow([`Adicional por Tempo de Serviço (${(det.atsPercent * 100).toFixed(0)}%)`, formatCurrency(det.atsVal)]);
+    if (det.carrGrat > 0) {
+      addRow(['Gratificação Inerente ao Cargo', formatCurrency(det.carrGrat)]);
+    }
+    if (det.redutor > 0) {
+      addRow(['Redutor Teto Constitucional', `- ${formatCurrency(det.redutor)}`]);
+    }
+    addRow(['Provento Integral Base (100% do Cargo Efetivo)', formatCurrency(proventosResults.benefit)]);
+  } else {
+    addRow(['Média Salarial Apurada Geral', formatCurrency(proventosResults.average)]);
+    addRow([isMedia100Csv ? 'Alíquota Fixa (Pedágio 100% — Inciso II)' : 'Multiplicador de Alíquota (Cota Progressiva)', `${(proventosResults.perc * 100).toFixed(2)}%`]);
+    addRow(['Valor de Proventos Básicos', formatCurrency(proventosResults.benefit)]);
+  }
   addRow(['Valor Adicional Incorporado (GE)', formatCurrency(totalGEToAdd)]);
   addRow(['BENEFÍCIO PREVIDENCIÁRIO TOTAL ESTIMADO', formatCurrency(proventosResults.benefit + totalGEToAdd)]);
 
   // Section: Optimization Model details
-  if (proventosResults.optimizationResult) {
+  if (!isIntegralidadeCsv && proventosResults.optimizationResult) {
     const opt = proventosResults.optimizationResult;
     addSection(`${secNum++}. DETALHAMENTO DE OTIMIZAÇÃO PREVIDENCIÁRIA (§10 L.C. 133/21)`);
     addRow(['Indicativos de Ajustes Inteligentes']);
     addRow(['Descartes Previstos Realizados', `${opt.bestK} meses de menor contribuição externa descartados`]);
     addRow(['Média Salarial Original (Sem descartes)', formatCurrency(opt.originalAverage)]);
-    addRow(['Porcentagem Cota Original', `${(opt.originalPerc * 100).toFixed(2)}%`]);
+    addRow(['Porcentagem Alíquota Original', `${(opt.originalPerc * 100).toFixed(2)}%`]);
     addRow(['Benefício Provento Básico Original', formatCurrency(opt.originalBenefit)]);
     addRow(['Média Salarial Otimizada Final', formatCurrency(opt.bestAverage)]);
-    addRow(['Porcentagem Cota Ajustada com descartes', `${(opt.bestPerc * 100).toFixed(2)}%`]);
+    addRow(['Porcentagem Alíquota Ajustada com descartes', `${(opt.bestPerc * 100).toFixed(2)}%`]);
     addRow(['Benefício Provento Otimizado Final', formatCurrency(opt.bestBenefit)]);
     addRow(['GANHO LÍQUIDO MENSAL EXTRA NO BENEFÍCIO:', formatCurrency(opt.bestBenefit - opt.originalBenefit)]);
 

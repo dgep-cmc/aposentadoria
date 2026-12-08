@@ -546,6 +546,58 @@ export function StepCarreira({ sim, updateSim }: { sim: UnifiedSimulation, updat
           </select>
         </div>
       </div>
+
+      {sim.ingressoCmc && (() => {
+        const dIng = new Date(sim.ingressoCmc + 'T00:00:00');
+        if (isNaN(dIng.getTime())) return null;
+        const d2003 = new Date(2003, 11, 31);
+        const d2021 = new Date(2021, 11, 31);
+
+        let badgeTitle = '';
+        let badgeDesc = '';
+        let boxClasses = '';
+        if (dIng <= d2003) {
+          badgeTitle = 'Ingresso até 31/12/2003 — Direito potencial à Integralidade e Paridade';
+          badgeDesc = 'Regra de Pontos (Art. 10, Inciso I: 65H/62M) e Pedágio 100% (Art. 11, § 2º, I: 60H/57M) garantem proventos integrais pela última remuneração permanente do cargo efetivo (sem média nem § 10). Na Regra Geral (Art. 6º), aplica-se Média 60% + 2%/ano.';
+          boxClasses = 'bg-emerald-50 border-emerald-200 text-emerald-900';
+        } else if (dIng <= d2021) {
+          badgeTitle = 'Ingresso de 01/01/2004 a 31/12/2021 — Regras de Transição por Média';
+          badgeDesc = 'Pedágio 100% (Art. 11, § 2º, II: 60H/57M) garante 100% da Média Aritmética (sem redutor 60% + 2%). Regra de Pontos (Art. 10, Inciso II: 62H/57M) e Regra Geral (Art. 6º) aplicam Média com cota progressiva (60% + 2%/ano acima de 20 anos).';
+          boxClasses = 'bg-blue-50 border-blue-200 text-blue-900';
+        } else {
+          badgeTitle = 'Ingresso a partir de 01/01/2022 — Regra Geral Permanente';
+          badgeDesc = 'Ingresso posterior à vigência da LC nº 133/2021 (01/01/2022): não se aplicam regras de transição (Art. 10 e Art. 11). Aplicável exclusivamente a Regra Geral (Art. 6º c/c Art. 15), com Média e cota progressiva (60% + 2%/ano acima de 20 anos).';
+          boxClasses = 'bg-slate-50 border-slate-300 text-slate-800';
+        }
+
+        const averbAnterior = (sim.incorporacoes || []).find((inc: any) => {
+          if (inc.tipo !== 'all-effects' || !inc.dataInicio) return false;
+          const dInc = new Date(inc.dataInicio + 'T00:00:00');
+          return !isNaN(dInc.getTime()) && dInc < dIng;
+        });
+
+        return (
+          <div className={`rounded-xl border p-4 text-xs space-y-2 ${boxClasses}`}>
+            <div className="flex items-start gap-2.5">
+              <Info size={16} className="shrink-0 mt-0.5" />
+              <div>
+                <p className="font-extrabold uppercase tracking-wide text-[11px]">{badgeTitle}</p>
+                <p className="mt-1 leading-relaxed opacity-90">{badgeDesc}</p>
+              </div>
+            </div>
+            {averbAnterior && (
+              <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-2.5 text-[11px] flex items-start gap-2">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  Há averbação <strong>"Para todos os efeitos"</strong> com início em{' '}
+                  <strong>{new Date(averbAnterior.dataInicio + 'T00:00:00').toLocaleDateString('pt-BR')}</strong> (anterior ao ingresso na CMC).
+                  Caso seja serviço público efetivo ininterrupto, informe a data do primeiro ingresso público no campo <em>Ingresso Serviço Público (CMC)</em> para correto enquadramento na regra de proventos.
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1896,6 +1948,7 @@ export function StepTemposEContribuicoes({ sim, updateSim }: { sim: UnifiedSimul
 
 export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimulation; initialShowReport?: boolean }) {
   const [opts, setOpts] = useState({ regras: true, proventos: true, ge: true });
+  const [selectedRuleName, setSelectedRuleName] = useState<string | null>(null);
   const [showReport, setShowReport] = useState(initialShowReport);
   const [notification, setNotification] = useState('');
 
@@ -2135,7 +2188,25 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
   };
 
   // --- GE (Estático do Servidor) ---
-  const getRetirementDate = (sim: any) => {
+  const DATA_LIMITE_2003 = new Date(2003, 11, 31);
+  const DATA_LIMITE_2021 = new Date(2021, 11, 31);
+
+  const pickBestApplicableRule = (aplicaveis: any[]) => {
+    if (aplicaveis.length === 0) return null;
+    const integras = aplicaveis.filter((r: any) => r.proventos?.includes("Integral"));
+    if (integras.length > 0) {
+      return [...integras].sort((a, b) => (a.data?.getTime() || 0) - (b.data?.getTime() || 0))[0];
+    }
+    return [...aplicaveis].sort((a, b) => {
+      const diff = (a.data?.getTime() || 0) - (b.data?.getTime() || 0);
+      if (diff !== 0) return diff;
+      const aIs100 = a.proventos?.includes("100% da Média") ? 0 : 1;
+      const bIs100 = b.proventos?.includes("100% da Média") ? 0 : 1;
+      return aIs100 - bIs100;
+    })[0];
+  };
+
+  const getRetirementDate = (sim: any, preferredRuleName?: string | null) => {
     if (!sim.ingressoCmc || !sim.ingressoCargoAtual || !sim.dataNascimento) {
       return new Date();
     }
@@ -2170,22 +2241,37 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     }, 0);
 
     const REGRAS_DEF = [
-      { nome: "Regra Geral (Art. 6º)", checker: (s: any, p: any, id: number) => id >= (s.sexo === 'M' ? 65 : 62) && p.contrib >= 25 * 360 && p.sp >= 10 * 360 && p.cargo >= 5 * 360 },
-      { nome: "Pedágio 100% (Art. 11)", checker: (s: any, p: any, id: number) => {
-        if (s.dataIngressoSP > new Date(2022, 0, 1)) return false;
-        const minC = (s.sexo === 'M' ? 35 : 30) * 360;
-        const pedagio = Math.max(0, minC - s.tempoEm2022);
-        return id >= (s.sexo === 'M' ? 60 : 57) && p.contrib >= (minC + pedagio) && p.sp >= 20 * 360 && p.cargo >= 5 * 360;
-      }},
-      { nome: "Regra de Pontos (Art. 10)", checker: (s: any, p: any, id: number) => {
-        if (s.dataIngressoSP > new Date(2021, 11, 31)) return false;
-        const minId = s.dataIngressoSP <= new Date(2003, 11, 31) ? (s.sexo === 'M' ? 65 : 62) : (s.sexo === 'M' ? 62 : 57);
-        const minC = (s.sexo === 'M' ? 35 : 30) * 360;
-        const ptsBase = s.sexo === 'M' ? 98 : 88;
-        const ptsExig = Math.min(s.sexo === 'M' ? 105 : 100, ptsBase + Math.max(0, p.data.getFullYear() - 2022));
-        const ptsAtuais = (diffEmDias(s.dataNasc, p.data) / 365.25) + (p.contrib / 360);
-        return id >= minId && p.contrib >= minC && p.sp >= 20 * 360 && p.cargo >= 5 * 360 && ptsAtuais >= ptsExig;
-      }}
+      {
+        nome: "Regra Geral (Art. 6º)",
+        requiresPre2022: false,
+        proventos: () => "Média 60% + 2%/ano (Art. 15)",
+        checker: (s: any, p: any, id: number) => id >= (s.sexo === 'M' ? 65 : 62) && p.contrib >= 25 * 360 && p.sp >= 10 * 360 && p.cargo >= 5 * 360
+      },
+      {
+        nome: "Pedágio 100% (Art. 11)",
+        requiresPre2022: true,
+        proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade e Paridade (Art. 11, § 2º, I)" : "100% da Média (Art. 11, § 2º, II)",
+        checker: (s: any, p: any, id: number) => {
+          if (s.dataIngressoSP > DATA_LIMITE_2021) return false;
+          const minC = (s.sexo === 'M' ? 35 : 30) * 360;
+          const pedagio = Math.max(0, minC - s.tempoEm2022);
+          return id >= (s.sexo === 'M' ? 60 : 57) && p.contrib >= (minC + pedagio) && p.sp >= 20 * 360 && p.cargo >= 5 * 360;
+        }
+      },
+      {
+        nome: "Regra de Pontos (Art. 10)",
+        requiresPre2022: true,
+        proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade e Paridade (Inciso I)" : "Média 60% + 2%/ano (Inciso II)",
+        checker: (s: any, p: any, id: number) => {
+          if (s.dataIngressoSP > DATA_LIMITE_2021) return false;
+          const minId = s.dataIngressoSP <= DATA_LIMITE_2003 ? (s.sexo === 'M' ? 65 : 62) : (s.sexo === 'M' ? 62 : 57);
+          const minC = (s.sexo === 'M' ? 35 : 30) * 360;
+          const ptsBase = s.sexo === 'M' ? 98 : 88;
+          const ptsExig = Math.min(s.sexo === 'M' ? 105 : 100, ptsBase + Math.max(0, p.data.getFullYear() - 2022));
+          const ptsAtuais = (diffEmDias(s.dataNasc, p.data) / 365.25) + (p.contrib / 360);
+          return id >= minId && p.contrib >= minC && p.sp >= 20 * 360 && p.cargo >= 5 * 360 && ptsAtuais >= ptsExig;
+        }
+      }
     ];
 
     const s = {
@@ -2200,21 +2286,22 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     const serverObj = { ...s, inicioProjecao, tempoEm2022 };
     
     const regrasResults = REGRAS_DEF.map((regra: any) => {
+      if (regra.requiresPre2022 && serverObj.dataIngressoSP > DATA_LIMITE_2021) {
+        return { nome: regra.nome, aplicavel: false };
+      }
       const proj = { data: new Date(inicioProjecao), contrib: diffEmDias(serverObj.dataIngressoSP, inicioProjecao) + serverObj.averbRgps + serverObj.averbSp - serverObj.afastamentos, sp: diffEmDias(serverObj.dataIngressoSP, inicioProjecao) + serverObj.averbSp - serverObj.afastamentos, cargo: diffEmDias(serverObj.dataIngressoCargo, inicioProjecao) - serverObj.afastamentos };
       for (let i = 0; i < 18250; i++) {
         if (i > 0) { proj.data.setDate(proj.data.getDate() + 1); proj.contrib++; proj.sp++; if (proj.data >= serverObj.dataIngressoCargo) proj.cargo++; }
         const idade = calcularIdade(serverObj.dataNasc, proj.data);
         if (idade >= 75) return { nome: regra.nome, aplicavel: false };
-        if (regra.checker(serverObj, proj, idade)) return { nome: regra.nome, aplicavel: true, data: new Date(proj.data) };
+        if (regra.checker(serverObj, proj, idade)) return { nome: regra.nome, aplicavel: true, data: new Date(proj.data), proventos: regra.proventos(serverObj) };
       }
       return { nome: regra.nome, aplicavel: false };
     });
 
     const aplicaveis = regrasResults.filter(r => r.aplicavel);
-    let activeRule = null;
-    if (aplicaveis.length > 0) {
-      activeRule = aplicaveis.sort((a, b) => (a.data?.getTime() || 0) - (b.data?.getTime() || 0))[0];
-    }
+    let activeRule = preferredRuleName ? aplicaveis.find(r => r.nome === preferredRuleName) : null;
+    if (!activeRule) activeRule = pickBestApplicableRule(aplicaveis);
     const endDate = (activeRule && activeRule.data) ? new Date(activeRule.data) : new Date();
     if (sim.extensionMonths && sim.extensionMonths > 0) {
       endDate.setMonth(endDate.getMonth() + sim.extensionMonths);
@@ -2232,7 +2319,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     const diffM = (sStr: string, eStr: string) => {
       if (!sStr) return 0;
       const d1 = new Date(sStr + 'T12:00:00'); 
-      const retirementDate = getRetirementDate(sim);
+      const retirementDate = getRetirementDate(sim, selectedRuleName);
       let d2 = eStr ? new Date(eStr + 'T12:00:00') : retirementDate;
       if (isNaN(d2.getTime())) d2 = retirementDate;
       if (d2 > retirementDate) d2 = retirementDate;
@@ -2260,10 +2347,10 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       totalStims: isEligible ? stims.reduce((a, b) => a + b.inc, 0) : 0,
       isEligible
     };
-  }, [sim]);
+  }, [sim, selectedRuleName]);
 
   // --- FUNÇÃO CENTRALIZADA DE CÁLCULO DE CENÁRIO ---
-  const calcularResultadosParaCenario = React.useCallback((activeIncs: typeof sim.incorporacoes) => {
+  const calcularResultadosParaCenario = React.useCallback((activeIncs: typeof sim.incorporacoes, preferredRuleName?: string | null) => {
     const calculatedDiasINSS = activeIncs.reduce((acc, inc) => {
       if (inc.tipo === 'contribution-only' || inc.tipo === 'pre-1994') {
         if (inc.useDates && inc.dataInicio && inc.dataFim) {
@@ -2296,25 +2383,41 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
     // --- REGRAS DO CENÁRIO ---
     const REGRAS_DEF = [
-      { nome: "Regra Geral (Art. 6º)", proventos: () => "Média", checker: (s: any, p: any, id: number) => id >= (s.sexo === 'M' ? 65 : 62) && p.contrib >= 25 * 360 && p.sp >= 10 * 360 && p.cargo >= 5 * 360 },
-      { nome: "Pedágio 100% (Art. 11)", proventos: (s: any) => s.dataIngressoSP <= new Date(2003, 11, 31) ? "Integralidade" : "Média", checker: (s: any, p: any, id: number) => {
-        if (s.dataIngressoSP > new Date(2022, 0, 1)) return false;
-        const minC = (s.sexo === 'M' ? 35 : 30) * 360;
-        const pedagio = Math.max(0, minC - s.tempoEm2022);
-        return id >= (s.sexo === 'M' ? 60 : 57) && p.contrib >= (minC + pedagio) && p.sp >= 20 * 360 && p.cargo >= 5 * 360;
-      }},
-      { nome: "Regra de Pontos (Art. 10)", proventos: (s: any) => s.dataIngressoSP <= new Date(2003, 11, 31) ? "Integralidade (Inciso I)" : "Média (Inciso II)", checker: (s: any, p: any, id: number) => {
-        if (s.dataIngressoSP > new Date(2021, 11, 31)) return false;
-        const minId = s.dataIngressoSP <= new Date(2003, 11, 31) ? (s.sexo === 'M' ? 65 : 62) : (s.sexo === 'M' ? 62 : 57);
-        const minC = (s.sexo === 'M' ? 35 : 30) * 360;
-        const ptsBase = s.sexo === 'M' ? 98 : 88;
-        const ptsExig = Math.min(s.sexo === 'M' ? 105 : 100, ptsBase + Math.max(0, p.data.getFullYear() - 2022));
-        const ptsAtuais = (diffEmDias(s.dataNasc, p.data) / 365.25) + (p.contrib / 360);
-        return id >= minId && p.contrib >= minC && p.sp >= 20 * 360 && p.cargo >= 5 * 360 && ptsAtuais >= ptsExig;
-      }}
+      {
+        nome: "Regra Geral (Art. 6º)",
+        requiresPre2022: false,
+        proventos: () => "Média 60% + 2%/ano (Art. 15)",
+        checker: (s: any, p: any, id: number) => id >= (s.sexo === 'M' ? 65 : 62) && p.contrib >= 25 * 360 && p.sp >= 10 * 360 && p.cargo >= 5 * 360
+      },
+      {
+        nome: "Pedágio 100% (Art. 11)",
+        requiresPre2022: true,
+        proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade e Paridade (Art. 11, § 2º, I)" : "100% da Média (Art. 11, § 2º, II)",
+        checker: (s: any, p: any, id: number) => {
+          if (s.dataIngressoSP > DATA_LIMITE_2021) return false;
+          const minC = (s.sexo === 'M' ? 35 : 30) * 360;
+          const pedagio = Math.max(0, minC - s.tempoEm2022);
+          return id >= (s.sexo === 'M' ? 60 : 57) && p.contrib >= (minC + pedagio) && p.sp >= 20 * 360 && p.cargo >= 5 * 360;
+        }
+      },
+      {
+        nome: "Regra de Pontos (Art. 10)",
+        requiresPre2022: true,
+        proventos: (s: any) => s.dataIngressoSP <= DATA_LIMITE_2003 ? "Integralidade e Paridade (Inciso I)" : "Média 60% + 2%/ano (Inciso II)",
+        checker: (s: any, p: any, id: number) => {
+          if (s.dataIngressoSP > DATA_LIMITE_2021) return false;
+          const minId = s.dataIngressoSP <= DATA_LIMITE_2003 ? (s.sexo === 'M' ? 65 : 62) : (s.sexo === 'M' ? 62 : 57);
+          const minC = (s.sexo === 'M' ? 35 : 30) * 360;
+          const ptsBase = s.sexo === 'M' ? 98 : 88;
+          const ptsExig = Math.min(s.sexo === 'M' ? 105 : 100, ptsBase + Math.max(0, p.data.getFullYear() - 2022));
+          const ptsAtuais = (diffEmDias(s.dataNasc, p.data) / 365.25) + (p.contrib / 360);
+          return id >= minId && p.contrib >= minC && p.sp >= 20 * 360 && p.cargo >= 5 * 360 && ptsAtuais >= ptsExig;
+        }
+      }
     ];
 
     let regrasResults: any[] = [];
+    let tempoEm2022Dias = 0;
     if (sim.ingressoCmc && sim.ingressoCargoAtual && sim.dataNascimento) {
       const s = {
         dataNasc: new Date(sim.dataNascimento + 'T00:00:00'),
@@ -2325,9 +2428,17 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       };
       const inicioProjecao = new Date(Math.max(s.dataIngressoSP.getTime(), s.dataIngressoCargo.getTime(), new Date(2022, 0, 1).getTime()));
       const tempoEm2022 = diffEmDias(s.dataIngressoSP, new Date(2022, 0, 1)) + s.averbRgps + s.averbSp - s.afastamentos;
+      tempoEm2022Dias = tempoEm2022;
       const serverObj = { ...s, inicioProjecao, tempoEm2022 };
       
       regrasResults = REGRAS_DEF.map((regra: any) => {
+        if (regra.requiresPre2022 && serverObj.dataIngressoSP > DATA_LIMITE_2021) {
+          return {
+            nome: regra.nome,
+            aplicavel: false,
+            motivo: "Ingresso posterior a 31/12/2021 (regra de transição exclusiva para servidores admitidos até 31/12/2021)."
+          };
+        }
         const proj = { data: new Date(inicioProjecao), contrib: diffEmDias(serverObj.dataIngressoSP, inicioProjecao) + serverObj.averbRgps + serverObj.averbSp - serverObj.afastamentos, sp: diffEmDias(serverObj.dataIngressoSP, inicioProjecao) + serverObj.averbSp - serverObj.afastamentos, cargo: diffEmDias(serverObj.dataIngressoCargo, inicioProjecao) - serverObj.afastamentos };
         for (let i = 0; i < 18250; i++) {
           if (i > 0) { proj.data.setDate(proj.data.getDate() + 1); proj.contrib++; proj.sp++; if (proj.data >= serverObj.dataIngressoCargo) proj.cargo++; }
@@ -2340,9 +2451,26 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
       const aplicaveis = regrasResults.filter(r => r.aplicavel);
       if (aplicaveis.length > 0) {
-        let topRule = aplicaveis.filter(r => r.proventos?.includes("Integral")).sort((a, b) => (a.data?.getTime() || 0) - (b.data?.getTime() || 0))[0];
-        if (!topRule) topRule = aplicaveis.sort((a, b) => (a.data?.getTime() || 0) - (b.data?.getTime() || 0))[0];
-        regrasResults = regrasResults.map(r => r.nome === topRule.nome ? { ...r, isVantajosa: true } : r);
+        const topRule = pickBestApplicableRule(aplicaveis);
+        regrasResults = regrasResults.map(r => r.nome === topRule?.nome ? { ...r, isVantajosa: true } : r);
+      }
+    }
+
+    const aplicaveisList = regrasResults.filter((r: any) => r.aplicavel);
+    const activeRuleForCalc =
+      (preferredRuleName ? aplicaveisList.find((r: any) => r.nome === preferredRuleName) : null) ||
+      regrasResults.find((r: any) => r.isVantajosa) ||
+      aplicaveisList[0] ||
+      null;
+
+    let proventoTipo: 'integralidade' | 'media_100' | 'media_cota' = 'media_cota';
+    if (activeRuleForCalc && activeRuleForCalc.aplicavel) {
+      if (activeRuleForCalc.proventos?.includes('Integral')) {
+        proventoTipo = 'integralidade';
+      } else if (activeRuleForCalc.proventos?.includes('100% da Média')) {
+        proventoTipo = 'media_100';
+      } else {
+        proventoTipo = 'media_cota';
       }
     }
 
@@ -2355,8 +2483,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     let tempoAtualTotalContribDias = 0;
     
     if (sim.ingressoCmc) {
-      const activeRule = regrasResults.find((r: any) => r.isVantajosa);
-      const endDate = (activeRule && activeRule.aplicavel && activeRule.data) ? new Date(activeRule.data) : new Date();
+      const endDate = (activeRuleForCalc && activeRuleForCalc.aplicavel && activeRuleForCalc.data) ? new Date(activeRuleForCalc.data) : new Date();
       if (sim.extensionMonths && sim.extensionMonths > 0) {
         endDate.setMonth(endDate.getMonth() + sim.extensionMonths);
       }
@@ -2364,13 +2491,17 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       const adm = new Date(sim.ingressoCmc + 'T00:00:00');
       timeInDays = (endDate.getTime() - adm.getTime()) / (1000 * 60 * 60 * 24);
       
-      totalDays = timeInDays + calculatedDiasINSS + calculatedDiasSP;
+      totalDays = timeInDays + calculatedDiasINSS + calculatedDiasSP - (sim.diasAfastamento || 0);
       yearsTotal = totalDays / 365.25;
       
-      // Regra progressiva IPMC: 60% aos 20 anos + 2% ao ano para ambos os sexos (município de Curitiba - LC 133/2021)
-      const baseExcedente = 20;
-      perc = 0.60 + (yearsTotal > baseExcedente ? (Math.floor(yearsTotal) - baseExcedente) * 0.02 : 0);
-      perc = Math.min(Math.max(perc, 0.60), 1.0);
+      if (proventoTipo === 'integralidade' || proventoTipo === 'media_100') {
+        perc = 1.0;
+      } else {
+        // Regra progressiva IPMC: 60% aos 20 anos + 2% ao ano para ambos os sexos (município de Curitiba - LC 133/2021, Art. 15)
+        const baseExcedente = 20;
+        perc = 0.60 + (yearsTotal > baseExcedente ? (Math.floor(yearsTotal) - baseExcedente) * 0.02 : 0);
+        perc = Math.min(Math.max(perc, 0.60), 1.0);
+      }
 
       // Tempo Atual na CMC (computado rigorosamente até a data de emissão/hoje, NUNCA a data futura de projeção)
       const todayNow = new Date();
@@ -2575,7 +2706,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       isExcluded: boolean;
     }[] = [];
 
-    const activeRule = regrasResults.find((r: any) => r.isVantajosa);
+    const activeRule = activeRuleForCalc;
     let projectedMonthsCount = 0;
     let projStartComp = '';
     let projEndComp = '';
@@ -2681,6 +2812,72 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
       const rawVal = base + techVal + atsVal + stimVal + chosenGrat;
       return rawVal;
+    };
+
+    // Helper: Remuneração permanente do cargo efetivo para cálculo de Integralidade (base + resp. técnica 30% + ATS + gratificação inerente do cargo, limitado ao teto)
+    const calcRemuneracaoEfetivaNaData = (targetDate: Date) => {
+      let refDate = new Date();
+      if (post94_Hist.length > 0) {
+        let maxCompInt = 0;
+        post94_Hist.forEach(item => {
+          const compInt = getCompIndex(item.competencia);
+          if (compInt > maxCompInt) {
+            maxCompInt = compInt;
+            const [m, y] = item.competencia.split('/').map(Number);
+            refDate = new Date(y, m - 1, 1);
+          }
+        });
+      }
+
+      let bandIdx = Math.max(0, initialBandIdx);
+      const cursor = new Date(refDate.getFullYear(), refDate.getMonth(), 1);
+      cursor.setMonth(cursor.getMonth() + 1);
+      const endTarget = new Date(targetDate.getFullYear(), targetDate.getMonth(), 1);
+      let safety = 0;
+      while (cursor <= endTarget && safety < 500) {
+        safety++;
+        if (cursor.getMonth() === 9 && bandIdx < 35) {
+          bandIdx++;
+        }
+        cursor.setMonth(cursor.getMonth() + 1);
+      }
+
+      const bandName = levelNames[bandIdx] || 'I';
+      const base = careers[sim.selectedCareer]?.[bandName] || 0;
+      const techVal = base * 0.30;
+
+      const initialAtsNum = sim.lastAtsNumber ?? 0;
+      let atsPercent = ATS_PERCENTAGES[initialAtsNum] ?? 0;
+      const baseDateStr = sim.lastAtsConcession || sim.ingressoCmc || '';
+      if (baseDateStr) {
+        const baseDate = new Date(baseDateStr + 'T00:00:00');
+        if (!isNaN(baseDate.getTime())) {
+          const totalMonths = (endTarget.getFullYear() - baseDate.getFullYear()) * 12 + (endTarget.getMonth() - baseDate.getMonth());
+          const additionalAts = Math.max(0, Math.floor(totalMonths / 60));
+          const finalAts = Math.min(10, initialAtsNum + additionalAts);
+          atsPercent = ATS_PERCENTAGES[finalAts] ?? 0;
+        }
+      }
+      const atsVal = base * atsPercent;
+      const carrGrat = (sim.selectedCareer === 'procurador_juridico') ? base * 0.60 : (sim.selectedCareer === 'contador' ? base * 0.75 : 0);
+
+      const totalBeforeCap = base + techVal + atsVal + carrGrat;
+      const caps = getSavedSalaryCaps();
+      const cap = (sim.selectedCareer === 'procurador_juridico' ? caps.procurador : caps.general);
+      const totalCapped = Math.min(totalBeforeCap, cap);
+      const redutor = Math.max(0, totalBeforeCap - totalCapped);
+
+      return {
+        bandName,
+        base,
+        techVal,
+        atsVal,
+        atsPercent,
+        carrGrat,
+        totalBeforeCap,
+        redutor,
+        totalCapped
+      };
     };
 
     if (activeRule && activeRule.aplicavel && activeRule.data) {
@@ -2869,146 +3066,217 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     const mediaSalarialGeral = totalMeses > 0 ? totalSum / totalMeses : histAvg;
     
     const geTotal = opts.ge ? (geResults.totalFGs + geResults.totalStims) : 0;
-    const beneficioTotalSemGE = mediaSalarialGeral * perc;
 
-    // --- Otimização § 10 LC 133/2021 ---
-    const limitExclusion = Math.floor(candidateMonths.length * 0.2);
-    const sortedCandidates = [...candidateMonths].sort((a, b) => a.value - b.value);
+    // --- Cálculo de Integralidade vs Média (100% ou Cota 60%+2%) ---
+    const endDateForBenef = (activeRuleForCalc && activeRuleForCalc.aplicavel && activeRuleForCalc.data)
+      ? (() => {
+          const d = new Date(activeRuleForCalc.data);
+          if (sim.extensionMonths && sim.extensionMonths > 0) d.setMonth(d.getMonth() + sim.extensionMonths);
+          return d;
+        })()
+      : new Date();
 
-    let bestK = 0;
-    let bAverage = mediaSalarialGeral;
-    let bPerc = perc;
-    let bBenefit = beneficioTotalSemGE;
+    const integralidadeDetails = proventoTipo === 'integralidade' ? calcRemuneracaoEfetivaNaData(endDateForBenef) : null;
+    const integralidadeProjection = proventoTipo === 'integralidade'
+      ? (() => {
+          const baseElig = (activeRuleForCalc && activeRuleForCalc.aplicavel && activeRuleForCalc.data)
+            ? new Date(activeRuleForCalc.data)
+            : new Date();
+          const selectedExt = sim.extensionMonths || 0;
+          const extScenarios = [0, 12, 24, 36, 48];
+          if (selectedExt > 0 && !extScenarios.includes(selectedExt)) {
+            extScenarios.push(selectedExt);
+            extScenarios.sort((a, b) => a - b);
+          }
+          return extScenarios.map(ext => {
+            const d = new Date(baseElig);
+            d.setMonth(d.getMonth() + ext);
+            const det = calcRemuneracaoEfetivaNaData(d);
+            return {
+              ext,
+              bandName: det.bandName,
+              atsPercent: det.atsPercent,
+              benefit: det.totalCapped
+            };
+          });
+        })()
+      : null;
+
+    const beneficioTotalSemGE = proventoTipo === 'integralidade' && integralidadeDetails
+      ? integralidadeDetails.totalCapped
+      : mediaSalarialGeral * perc;
+
+    // --- Otimização § 10 LC 133/2021 (Não aplicável à Integralidade) ---
+    let optimizationResult: any = null;
     let bExcluded: typeof candidateMonths = [];
 
-    const optimizationHistory: any[] = [{
-      k: 0,
-      average: mediaSalarialGeral,
-      perc: perc,
-      benefit: beneficioTotalSemGE,
-      excludedList: []
-    }];
+    if (proventoTipo !== 'integralidade') {
+      const limitExclusion = Math.floor(candidateMonths.length * 0.2);
+      const sortedCandidates = [...candidateMonths].sort((a, b) => a.value - b.value);
 
-    let minContributionYearsRequired = 25; // Default minimum is 25 years
-    if (activeRule) {
-      if (activeRule.nome === "Pedágio 100% (Art. 11)" || activeRule.nome === "Regra de Pontos (Art. 10)") {
-        minContributionYearsRequired = sim.sexo === 'M' ? 35 : 30;
-      } else {
-        minContributionYearsRequired = 25;
-      }
-    }
+      let bestK = 0;
+      let bAverage = mediaSalarialGeral;
+      let bPerc = perc;
+      let bBenefit = beneficioTotalSemGE;
 
-    for (let k = 1; k <= limitExclusion; k++) {
-      const excludedThisStep = sortedCandidates.slice(0, k);
-      const sumOfSmallestK = excludedThisStep.reduce((s, item) => s + item.value, 0);
+      const optimizationHistory: any[] = [{
+        k: 0,
+        average: mediaSalarialGeral,
+        perc: perc,
+        benefit: beneficioTotalSemGE,
+        excludedList: []
+      }];
 
-      const totalSum_adj = totalSum - sumOfSmallestK;
-      const totalMonths_adj = totalMeses - k;
-      const avg_adj = totalMonths_adj > 0 ? totalSum_adj / totalMonths_adj : 0;
-
-      const yearsTotal_adj = Math.max(0, yearsTotal - (k / 12));
-      
-      // Trava de tempo de contribuição mínimo: o tempo de contribuição líquido após descartes não pode ser menor que o exigido pela regra
-      if (yearsTotal_adj < minContributionYearsRequired) {
-        break;
+      let minContributionYearsRequired = 25;
+      if (activeRuleForCalc) {
+        if (activeRuleForCalc.nome === "Pedágio 100% (Art. 11)") {
+          const minCYears = sim.sexo === 'M' ? 35 : 30;
+          const pedagioYears = Math.max(0, minCYears - (tempoEm2022Dias / 360));
+          minContributionYearsRequired = minCYears + pedagioYears;
+        } else if (activeRuleForCalc.nome === "Regra de Pontos (Art. 10)") {
+          minContributionYearsRequired = sim.sexo === 'M' ? 35 : 30;
+        } else {
+          minContributionYearsRequired = 25;
+        }
       }
 
-      let perc_adj = 0.60;
-      
-      if (sim.ingressoCmc) {
-        const bExcAdj = 20;
-        perc_adj = 0.60 + (yearsTotal_adj > bExcAdj ? (Math.floor(yearsTotal_adj) - bExcAdj) * 0.02 : 0);
-        perc_adj = Math.min(Math.max(perc_adj, 0.60), 1.0);
+      for (let k = 1; k <= limitExclusion; k++) {
+        const excludedThisStep = sortedCandidates.slice(0, k);
+        const sumOfSmallestK = excludedThisStep.reduce((s, item) => s + item.value, 0);
+
+        const totalSum_adj = totalSum - sumOfSmallestK;
+        const totalMonths_adj = totalMeses - k;
+        const avg_adj = totalMonths_adj > 0 ? totalSum_adj / totalMonths_adj : 0;
+
+        const yearsTotal_adj = Math.max(0, yearsTotal - (k / 12));
+        
+        // Trava de tempo de contribuição mínimo exigido pela regra (incluindo pedágio quando Art. 11)
+        if (yearsTotal_adj < minContributionYearsRequired) {
+          break;
+        }
+
+        let perc_adj = 1.0;
+        if (proventoTipo === 'media_cota') {
+          perc_adj = 0.60;
+          if (sim.ingressoCmc) {
+            const bExcAdj = 20;
+            perc_adj = 0.60 + (yearsTotal_adj > bExcAdj ? (Math.floor(yearsTotal_adj) - bExcAdj) * 0.02 : 0);
+            perc_adj = Math.min(Math.max(perc_adj, 0.60), 1.0);
+          }
+        }
+
+        const benefit_adj = avg_adj * perc_adj;
+
+        optimizationHistory.push({
+          k,
+          average: avg_adj,
+          perc: perc_adj,
+          benefit: benefit_adj,
+          excludedList: excludedThisStep.map(item => ({
+            competencia: item.competencia,
+            value: item.value,
+            originalValue: item.originalValue,
+            rowIdx: item.rowIdx,
+            type: item.type
+          }))
+        });
+
+        if (benefit_adj > bBenefit) {
+          bBenefit = benefit_adj;
+          bAverage = avg_adj;
+          bPerc = perc_adj;
+          bestK = k;
+          bExcluded = excludedThisStep;
+        }
       }
 
-      const benefit_adj = avg_adj * perc_adj;
-
-      optimizationHistory.push({
-        k,
-        average: avg_adj,
-        perc: perc_adj,
-        benefit: benefit_adj,
-        excludedList: excludedThisStep.map(item => ({
+      optimizationResult = {
+        bestK,
+        originalAverage: mediaSalarialGeral,
+        originalPerc: perc,
+        originalBenefit: beneficioTotalSemGE,
+        bestAverage: bAverage,
+        bestPerc: bPerc,
+        bestBenefit: bBenefit,
+        bestExcluded: bExcluded.map(item => ({
           competencia: item.competencia,
           value: item.value,
           originalValue: item.originalValue,
           rowIdx: item.rowIdx,
           type: item.type
-        }))
-      });
-
-      if (benefit_adj > bBenefit) {
-        bBenefit = benefit_adj;
-        bAverage = avg_adj;
-        bPerc = perc_adj;
-        bestK = k;
-        bExcluded = excludedThisStep;
-      }
+        })).sort((a, b) => {
+          const [am, ay] = a.competencia.split('/').map(Number);
+          const [bm, by] = b.competencia.split('/').map(Number);
+          return (ay * 12 + am) - (by * 12 + bm);
+        }),
+        history: optimizationHistory,
+        limitExclusion,
+        totalIncCount: candidateMonths.length
+      };
     }
-
-    const optimizationResult = {
-      bestK,
-      originalAverage: mediaSalarialGeral,
-      originalPerc: perc,
-      originalBenefit: beneficioTotalSemGE,
-      bestAverage: bAverage,
-      bestPerc: bPerc,
-      bestBenefit: bBenefit,
-      bestExcluded: bExcluded.map(item => ({
-        competencia: item.competencia,
-        value: item.value,
-        originalValue: item.originalValue,
-        rowIdx: item.rowIdx,
-        type: item.type
-      })).sort((a, b) => {
-        const [am, ay] = a.competencia.split('/').map(Number);
-        const [bm, by] = b.competencia.split('/').map(Number);
-        return (ay * 12 + am) - (by * 12 + bm);
-      }),
-      history: optimizationHistory,
-      limitExclusion,
-      totalIncCount: candidateMonths.length
-    };
     
     // Calculation Memory Log
     let log = "--- MEMÓRIA DE CÁLCULO DE PROVENTOS ---\n\n";
-    log += `1. Período Histórico (Base de Contribuição):\n`;
-    log += `   - Valor Total: R$ ${formatCurrency(totalHistValue)}${sim.needsUpdate ? ' (Corrigido)' : ''}\n`;
-    log += `   - Qtd. de Meses: ${post94_Hist.length} meses\n`;
-    log += `   - Média do Período: R$ ${formatCurrency(histAvg)}${missingFactorsMsg}\n\n`;
-    
-    if (totalIncM > 0) {
-      const usesAnyCorrection = activeIncs.some(i => i.tipo !== 'pre-1994' && i.needsUpdate !== false);
-      log += `2. Período de Incorporação (Tempo Externo Pós-1994):\n`;
-      log += `   - Valor Total: R$ ${formatCurrency(totalIncVal)}${usesAnyCorrection ? ' (Corrigido)' : ''}\n`;
-      log += `   - Qtd. de Meses: ${totalIncM} meses\n`;
-      log += `   - Média do Período: R$ ${formatCurrency(incAvg)}\n`;
-      if (usesAnyCorrection && incMissingFactors > 0) {
-        log += `     (*Aviso: ${incMissingFactors} competência(s) de incorporações sem fator de correção, mantendo valor original).\n`;
+    log += `Regra Aplicada: ${activeRuleForCalc?.nome || 'Regra Geral (Art. 6º)'}\n`;
+    log += `Enquadramento por Data de Ingresso (${sim.ingressoCmc ? new Date(sim.ingressoCmc + 'T00:00:00').toLocaleDateString('pt-BR') : 'N/A'}): ${activeRuleForCalc?.proventos || 'Média 60% + 2%/ano (Art. 15)'}\n\n`;
+
+    if (proventoTipo === 'integralidade' && integralidadeDetails) {
+      log += `CÁLCULO POR INTEGRALIDADE E PARIDADE (Ingresso até 31/12/2003):\n`;
+      log += `- Faixa Projetada na Elegibilidade: Faixa ${integralidadeDetails.bandName}\n`;
+      log += `- Vencimento Básico da Faixa: R$ ${formatCurrency(integralidadeDetails.base)}\n`;
+      log += `- Responsabilidade Técnica (30%): R$ ${formatCurrency(integralidadeDetails.techVal)}\n`;
+      log += `- Adicional por Tempo de Serviço (${(integralidadeDetails.atsPercent * 100).toFixed(0)}%): R$ ${formatCurrency(integralidadeDetails.atsVal)}\n`;
+      if (integralidadeDetails.carrGrat > 0) {
+        log += `- Gratificação Inerente de Carreira: R$ ${formatCurrency(integralidadeDetails.carrGrat)}\n`;
       }
-      log += `\n`;
+      log += `- Soma Remuneração Permanente: R$ ${formatCurrency(integralidadeDetails.totalBeforeCap)}\n`;
+      if (integralidadeDetails.redutor > 0) {
+        log += `- Redutor Teto Constitucional: - R$ ${formatCurrency(integralidadeDetails.redutor)}\n`;
+      }
+      log += `- Alíquota Aplicada: 100,00% (Integralidade e Paridade)\n`;
+      log += `- Provento Integral do Cargo Efetivo: R$ ${formatCurrency(beneficioTotalSemGE)}\n`;
+      log += `  (Obs.: Não se aplicam média salarial pós-07/1994 nem descarte de 20% do § 10)\n\n`;
+    } else {
+      log += `1. Período Histórico (Base de Contribuição):\n`;
+      log += `   - Valor Total: R$ ${formatCurrency(totalHistValue)}${sim.needsUpdate ? ' (Corrigido)' : ''}\n`;
+      log += `   - Qtd. de Meses: ${post94_Hist.length} meses\n`;
+      log += `   - Média do Período: R$ ${formatCurrency(histAvg)}${missingFactorsMsg}\n\n`;
+      
+      if (totalIncM > 0) {
+        const usesAnyCorrection = activeIncs.some(i => i.tipo !== 'pre-1994' && i.needsUpdate !== false);
+        log += `2. Período de Incorporação (Tempo Externo Pós-1994):\n`;
+        log += `   - Valor Total: R$ ${formatCurrency(totalIncVal)}${usesAnyCorrection ? ' (Corrigido)' : ''}\n`;
+        log += `   - Qtd. de Meses: ${totalIncM} meses\n`;
+        log += `   - Média do Período: R$ ${formatCurrency(incAvg)}\n`;
+        if (usesAnyCorrection && incMissingFactors > 0) {
+          log += `     (*Aviso: ${incMissingFactors} competência(s) de incorporações sem fator de correção, mantendo valor original).\n`;
+        }
+        log += `\n`;
+      }
+      
+      if (pre94M > 0) {
+        log += `3. Período de Incorporação Anterior a 07/1994 (Apenas Tempo):\n`;
+        log += `   - Valor Total: R$ 0,00 (Não computável na média salarial)\n`;
+        log += `   - Qtd. de Meses: ${pre94M} meses\n`;
+        log += `   - Média do Período: R$ 0,00\n\n`;
+      }
+      
+      log += `--------------------------------------------------\n`;
+      log += `CONSOLIDADO PARA MÉDIA:\n`;
+      log += `- Soma Geral das Contribuições (Pós-1994): R$ ${formatCurrency(totalSum)}\n`;
+      log += `- Divisor Total (Tempo Pós-1994): ${totalMeses} meses\n`;
+      log += `- Média Salarial Geral Apurada: R$ ${formatCurrency(mediaSalarialGeral)}\n\n`;
+      
+      log += `CÁLCULO DO BENEFÍCIO FINAL (APLICAÇÃO DO PERCENTUAL):\n`;
+      log += `- Tempo de Contribuição Geral Estimado: ${formatarTempo(Math.round(yearsTotal * 365.25))}\n`;
+      log += `- Alíquota de Benefício Atingida: ${(perc * 100).toFixed(2).replace('.', ',')}%\n`;
+      log += proventoTipo === 'media_100'
+        ? `  (Regra: 100% da média aritmética simples — Pedágio 100%, Art. 11, § 2º, II da LC 133/2021)\n`
+        : `  (Regra: 60% aos 20 anos + 2% a cada ano adicional — Art. 15 da LC 133/2021)\n`;
+      log += `- Aplicação da Alíquota sobre a Média Geral:\n`;
+      log += `  R$ ${formatCurrency(mediaSalarialGeral)} x ${(perc * 100).toFixed(2).replace('.', ',')}% = R$ ${formatCurrency(beneficioTotalSemGE)}\n`;
+      log += `- Benefício Estimado de Proventos: R$ ${formatCurrency(beneficioTotalSemGE)}\n`;
     }
-    
-    if (pre94M > 0) {
-      log += `3. Período de Incorporação Anterior a 07/1994 (Apenas Tempo):\n`;
-      log += `   - Valor Total: R$ 0,00 (Não computável na média salarial)\n`;
-      log += `   - Qtd. de Meses: ${pre94M} meses\n`;
-      log += `   - Média do Período: R$ 0,00\n\n`;
-    }
-    
-    log += `--------------------------------------------------\n`;
-    log += `CONSOLIDADO PARA MÉDIA:\n`;
-    log += `- Soma Geral das Contribuições (Pós-1994): R$ ${formatCurrency(totalHistValue + totalIncVal)}\n`;
-    log += `- Divisor Total (Tempo Pós-1994): ${totalMeses} meses\n`;
-    log += `- Média Salarial Geral Apurada: R$ ${formatCurrency(mediaSalarialGeral)}\n\n`;
-    
-    log += `CÁLCULO DO BENEFÍCIO FINAL (APLICAÇÃO DO PERCENTUAL):\n`;
-    log += `- Tempo de Contribuição Geral Estimado: ${formatarTempo(Math.round(yearsTotal * 365.25))}\n`;
-    log += `- Alíquota de Benefício Atingida: ${(perc * 100).toFixed(2).replace('.', ',')}%\n`;
-    log += `  (Regra: 60% aos 20 anos + 2% a cada ano adicional)\n`;
-    log += `- Aplicação da Alíquota sobre a Média Geral:\n`;
-    log += `  R$ ${formatCurrency(mediaSalarialGeral)} x ${(perc * 100).toFixed(2).replace('.', ',')}% = R$ ${formatCurrency(beneficioTotalSemGE)}\n`;
-    log += `- Benefício Estimado de Proventos: R$ ${formatCurrency(beneficioTotalSemGE)}\n`;
 
     const allMonthlyDetails: any[] = [];
 
@@ -3106,93 +3374,95 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       return idxA - idxB;
     });
 
-    let analyticalListStr = "\n======================================================================\n";
-    analyticalListStr += `LISTAGEM ANALÍTICA DAS COMPETÊNCIAS E CONTRIBUIÇÕES CONSIDERADAS:\n`;
-    analyticalListStr += `======================================================================\n`;
-    
-    sortedMonthlyDetails.forEach((item) => {
-      const compLabel = item.competencia.padEnd(10);
-      let descLabel = "";
-      if (item.type === 'chamber-historical') descLabel = "Câmara (Histórico)";
-      else if (item.type === 'chamber-projected' || item.type === 'chamber-proj') descLabel = "Câmara (Projetado)";
-      else if (item.type === 'projected-future') descLabel = "Período Futuro Projetado";
-      else if (item.type === 'contribution-only') descLabel = "Incorporação (Tempo e Contrib.)";
-      else if (item.type === 'all-effects') descLabel = "Incorporação (Todos Efeitos)";
-      else if (item.type === 'pre-1994') descLabel = "Incorporação (Tempo Pré-1994)";
-      else descLabel = "Contribuição";
+    if (proventoTipo !== 'integralidade' && optimizationResult) {
+      let analyticalListStr = "\n======================================================================\n";
+      analyticalListStr += `LISTAGEM ANALÍTICA DAS COMPETÊNCIAS E CONTRIBUIÇÕES CONSIDERADAS:\n`;
+      analyticalListStr += `======================================================================\n`;
+      
+      sortedMonthlyDetails.forEach((item) => {
+        const compLabel = item.competencia.padEnd(10);
+        let descLabel = "";
+        if (item.type === 'chamber-historical') descLabel = "Câmara (Histórico)";
+        else if (item.type === 'chamber-projected' || item.type === 'chamber-proj') descLabel = "Câmara (Projetado)";
+        else if (item.type === 'projected-future') descLabel = "Período Futuro Projetado";
+        else if (item.type === 'contribution-only') descLabel = "Incorporação (Tempo e Contrib.)";
+        else if (item.type === 'all-effects') descLabel = "Incorporação (Todos Efeitos)";
+        else if (item.type === 'pre-1994') descLabel = "Incorporação (Tempo Pré-1994)";
+        else descLabel = "Contribuição";
 
-      descLabel = descLabel.padEnd(30);
+        descLabel = descLabel.padEnd(30);
 
-      if (item.isPre94) {
-        analyticalListStr += `   ${compLabel} | ${descLabel} | (Período anterior a 07/1994 desconsiderado do cálculo da média)\n`;
-      } else {
-        let valBlock = "";
-        if (item.type === 'projected-future') {
-          const caps = getSavedSalaryCaps();
-          const cap = (sim.selectedCareer === 'procurador_juridico' ? caps.procurador : caps.general);
-          
-          const origValStr = `Orig: R$ ${formatCurrency(item.originalValue)}`;
-          if (item.originalValue > cap) {
-            const diff = item.originalValue - cap;
-            valBlock = `${origValStr.padEnd(18)} | Teto: R$ ${formatCurrency(cap)} (Acima do teto R$ ${formatCurrency(diff)})`;
-          } else {
-            valBlock = `${origValStr.padEnd(18)}`;
-          }
+        if (item.isPre94) {
+          analyticalListStr += `   ${compLabel} | ${descLabel} | (Período anterior a 07/1994 desconsiderado do cálculo da média)\n`;
         } else {
-          const origValStr = `Orig: R$ ${formatCurrency(item.originalValue)}`;
-          const corrValStr = sim.needsUpdate ? `Corr: R$ ${formatCurrency(item.value)}` : "";
-          valBlock = `${origValStr.padEnd(18)} ${corrValStr ? '| ' + corrValStr.padEnd(18) : ''}`;
+          let valBlock = "";
+          if (item.type === 'projected-future') {
+            const caps = getSavedSalaryCaps();
+            const cap = (sim.selectedCareer === 'procurador_juridico' ? caps.procurador : caps.general);
+            
+            const origValStr = `Orig: R$ ${formatCurrency(item.originalValue)}`;
+            if (item.originalValue > cap) {
+              const diff = item.originalValue - cap;
+              valBlock = `${origValStr.padEnd(18)} | Teto: R$ ${formatCurrency(cap)} (Acima do teto R$ ${formatCurrency(diff)})`;
+            } else {
+              valBlock = `${origValStr.padEnd(18)}`;
+            }
+          } else {
+            const origValStr = `Orig: R$ ${formatCurrency(item.originalValue)}`;
+            const corrValStr = sim.needsUpdate ? `Corr: R$ ${formatCurrency(item.value)}` : "";
+            valBlock = `${origValStr.padEnd(18)} ${corrValStr ? '| ' + corrValStr.padEnd(18) : ''}`;
+          }
+          
+          let annotation = "";
+          if (item.isExcluded) {
+            annotation = " (Excluída)";
+          }
+          
+          analyticalListStr += `   ${compLabel} | ${descLabel} | ${valBlock}${annotation}\n`;
         }
-        
-        let annotation = "";
-        if (item.isExcluded) {
-          annotation = " (Excluída)";
-        }
-        
-        analyticalListStr += `   ${compLabel} | ${descLabel} | ${valBlock}${annotation}\n`;
-      }
-    });
-    analyticalListStr += `======================================================================\n\n`;
-
-    analyticalListStr += `======================================================================\n`;
-    analyticalListStr += `MEMÓRIA DE CÁLCULO E ANÁLISE DO CENÁRIO OTIMIZADO (§ 10, Art. 15 da LC 133/2021):\n`;
-    analyticalListStr += `======================================================================\n`;
-    analyticalListStr += `   Total de Competências Consideradas Pós-07/1994 : ${optimizationResult.totalIncCount} meses\n`;
-    analyticalListStr += `   Quantidade de Menores Competências Descartadas  : ${optimizationResult.bestK} meses (Limite: ${optimizationResult.limitExclusion} meses)\n`;
-    analyticalListStr += `   Total de Competências Efetivamente Utilizadas   : ${optimizationResult.totalIncCount - optimizationResult.bestK} meses\n\n`;
-    analyticalListStr += `   DIAGNÓSTICO FINANCEIRO COMPARATIVO:\n`;
-    analyticalListStr += `   ------------------------------------------------------------------\n`;
-    analyticalListStr += `   Métrica                  | Cenário Tradicional | Cenário Otimizado\n`;
-    analyticalListStr += `   ------------------------------------------------------------------\n`;
-    analyticalListStr += `   Média Salarial Apurada   | R$ ${formatCurrency(optimizationResult.originalAverage).padEnd(16)} | R$ ${formatCurrency(optimizationResult.bestAverage).padEnd(16)}\n`;
-    analyticalListStr += `   Alíquota do Benefício    | ${(optimizationResult.originalPerc * 100).toFixed(2).replace('.', ',')}%${''.padEnd(13)} | ${(optimizationResult.bestPerc * 100).toFixed(2).replace('.', ',')}%${''.padEnd(13)}\n`;
-    analyticalListStr += `   Benefício Mensal Consolid| R$ ${formatCurrency(optimizationResult.originalBenefit).padEnd(16)} | R$ ${formatCurrency(optimizationResult.bestBenefit).padEnd(16)}\n`;
-    analyticalListStr += `   ------------------------------------------------------------------\n`;
-    
-    const ganhoLiquido = optimizationResult.bestBenefit - optimizationResult.originalBenefit;
-    if (ganhoLiquido > 0) {
-      analyticalListStr += `   >>> VANTAGEM FINANCEIRA LÍQUIDA OBTIDA: + R$ ${formatCurrency(ganhoLiquido)}/mês! <<<\n\n`;
-    } else {
-      analyticalListStr += `   >>> NENHUM DESCARTE RESULTOU EM GANHO SUPERIOR À MÉDIA ORIGINAL. <<<\n\n`;
-    }
-
-    if (optimizationResult.bestExcluded.length > 0) {
-      analyticalListStr += `   RELAÇÃO DAS COMPETÊNCIAS EXCLUÍDAS DO CÁLCULO DA MÉDIA OTIMIZADA:\n`;
-      analyticalListStr += `   ------------------------------------------------------------------\n`;
-      optimizationResult.bestExcluded.forEach((exc: any, index: number) => {
-        let typeLabel = "Contribuição";
-        if (exc.type === 'chamber-historical') typeLabel = "Histórico Câmara";
-        else if (exc.type === 'chamber-projected' || exc.type === 'chamber-proj') typeLabel = "Projetado Câmara";
-        else if (exc.type === 'projected-future') typeLabel = "Período Futuro";
-        else if (exc.type === 'contribution-only') typeLabel = "Incorporação";
-        
-        analyticalListStr += `   [${(index + 1).toString().padStart(2, '0')}] ${exc.competencia} - ${typeLabel.padEnd(20)} | Valor Corrigido: R$ ${formatCurrency(exc.value)}\n`;
       });
-      analyticalListStr += `   ------------------------------------------------------------------\n`;
-    }
-    analyticalListStr += `======================================================================\n\n`;
+      analyticalListStr += `======================================================================\n\n`;
 
-    log += analyticalListStr;
+      analyticalListStr += `======================================================================\n`;
+      analyticalListStr += `MEMÓRIA DE CÁLCULO E ANÁLISE DO CENÁRIO OTIMIZADO (§ 10, Art. 15 da LC 133/2021):\n`;
+      analyticalListStr += `======================================================================\n`;
+      analyticalListStr += `   Total de Competências Consideradas Pós-07/1994 : ${optimizationResult.totalIncCount} meses\n`;
+      analyticalListStr += `   Quantidade de Menores Competências Descartadas  : ${optimizationResult.bestK} meses (Limite: ${optimizationResult.limitExclusion} meses)\n`;
+      analyticalListStr += `   Total de Competências Efetivamente Utilizadas   : ${optimizationResult.totalIncCount - optimizationResult.bestK} meses\n\n`;
+      analyticalListStr += `   DIAGNÓSTICO FINANCEIRO COMPARATIVO:\n`;
+      analyticalListStr += `   ------------------------------------------------------------------\n`;
+      analyticalListStr += `   Métrica                  | Cenário Tradicional | Cenário Otimizado\n`;
+      analyticalListStr += `   ------------------------------------------------------------------\n`;
+      analyticalListStr += `   Média Salarial Apurada   | R$ ${formatCurrency(optimizationResult.originalAverage).padEnd(16)} | R$ ${formatCurrency(optimizationResult.bestAverage).padEnd(16)}\n`;
+      analyticalListStr += `   Alíquota do Benefício    | ${(optimizationResult.originalPerc * 100).toFixed(2).replace('.', ',')}%${''.padEnd(13)} | ${(optimizationResult.bestPerc * 100).toFixed(2).replace('.', ',')}%${''.padEnd(13)}\n`;
+      analyticalListStr += `   Benefício Mensal Consolid| R$ ${formatCurrency(optimizationResult.originalBenefit).padEnd(16)} | R$ ${formatCurrency(optimizationResult.bestBenefit).padEnd(16)}\n`;
+      analyticalListStr += `   ------------------------------------------------------------------\n`;
+      
+      const ganhoLiquido = optimizationResult.bestBenefit - optimizationResult.originalBenefit;
+      if (ganhoLiquido > 0) {
+        analyticalListStr += `   >>> VANTAGEM FINANCEIRA LÍQUIDA OBTIDA: + R$ ${formatCurrency(ganhoLiquido)}/mês! <<<\n\n`;
+      } else {
+        analyticalListStr += `   >>> NENHUM DESCARTE RESULTOU EM GANHO SUPERIOR À MÉDIA ORIGINAL. <<<\n\n`;
+      }
+
+      if (optimizationResult.bestExcluded.length > 0) {
+        analyticalListStr += `   RELAÇÃO DAS COMPETÊNCIAS EXCLUÍDAS DO CÁLCULO DA MÉDIA OTIMIZADA:\n`;
+        analyticalListStr += `   ------------------------------------------------------------------\n`;
+        optimizationResult.bestExcluded.forEach((exc: any, index: number) => {
+          let typeLabel = "Contribuição";
+          if (exc.type === 'chamber-historical') typeLabel = "Histórico Câmara";
+          else if (exc.type === 'chamber-projected' || exc.type === 'chamber-proj') typeLabel = "Projetado Câmara";
+          else if (exc.type === 'projected-future') typeLabel = "Período Futuro";
+          else if (exc.type === 'contribution-only') typeLabel = "Incorporação";
+          
+          analyticalListStr += `   [${(index + 1).toString().padStart(2, '0')}] ${exc.competencia} - ${typeLabel.padEnd(20)} | Valor Corrigido: R$ ${formatCurrency(exc.value)}\n`;
+        });
+        analyticalListStr += `   ------------------------------------------------------------------\n`;
+      }
+      analyticalListStr += `======================================================================\n\n`;
+
+      log += analyticalListStr;
+    }
     
     return { 
       calculatedDiasINSS,
@@ -3203,6 +3473,11 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       tempoAtualTotalContribDias,
       regrasResults,
       proventosResults: { 
+        proventoTipo,
+        regraAplicadaNome: activeRuleForCalc?.nome || 'Regra Geral (Art. 6º)',
+        regraProventosLabel: activeRuleForCalc?.proventos || 'Média 60% + 2%/ano (Art. 15)',
+        integralidadeDetails,
+        integralidadeProjection,
         average: mediaSalarialGeral, 
         yearsTotal,
         benefit: beneficioTotalSemGE, 
@@ -3216,16 +3491,16 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     };
   }, [sim, geResults, opts.ge]);
 
-  const temSimulado =React.useMemo(() => sim.incorporacoes.some(inc => inc.status === 'simular'), [sim.incorporacoes]);
+  const temSimulado = React.useMemo(() => sim.incorporacoes.some(inc => inc.status === 'simular'), [sim.incorporacoes]);
   const [cenarioAtivo, setCenarioAtivo] = useState<'com_simulado' | 'sem_simulado'>('com_simulado');
 
   const cenarioCom = React.useMemo(() => {
-    return calcularResultadosParaCenario(sim.incorporacoes);
-  }, [sim, calcularResultadosParaCenario]);
+    return calcularResultadosParaCenario(sim.incorporacoes, selectedRuleName);
+  }, [sim, calcularResultadosParaCenario, selectedRuleName]);
 
   const cenarioSem = React.useMemo(() => {
-    return calcularResultadosParaCenario(sim.incorporacoes.filter(inc => inc.status !== 'simular'));
-  }, [sim, calcularResultadosParaCenario]);
+    return calcularResultadosParaCenario(sim.incorporacoes.filter(inc => inc.status !== 'simular'), selectedRuleName);
+  }, [sim, calcularResultadosParaCenario, selectedRuleName]);
 
   const resultadosAtuais = (temSimulado && cenarioAtivo === 'sem_simulado') ? cenarioSem : cenarioCom;
 
@@ -3487,18 +3762,28 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                   {/* 1. Impacto no Tempo e Cota */}
                   <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
                     <div>
-                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Tempo & Alíquota Final</span>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                        {proventosResults.proventoTipo === 'integralidade' ? 'Regime de Proventos' : 'Tempo & Alíquota Final'}
+                      </span>
                       <div className="mt-1 flex items-baseline justify-between">
                         <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
-                        <strong className="text-sm font-mono text-gray-800">{(cenarioSem.proventosResults.perc * 100).toFixed(0)}%</strong>
+                        <strong className="text-sm font-mono text-gray-800">
+                          {cenarioSem.proventosResults.proventoTipo === 'integralidade' ? 'Integral (100%)' : `${(cenarioSem.proventosResults.perc * 100).toFixed(0)}%`}
+                        </strong>
                       </div>
                       <div className="flex items-baseline justify-between pt-1">
                         <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
-                        <strong className="text-sm font-mono text-amber-600">{(cenarioCom.proventosResults.perc * 100).toFixed(0)}%</strong>
+                        <strong className="text-sm font-mono text-amber-600">
+                          {cenarioCom.proventosResults.proventoTipo === 'integralidade' ? 'Integral (100%)' : `${(cenarioCom.proventosResults.perc * 100).toFixed(0)}%`}
+                        </strong>
                       </div>
                     </div>
                     <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
-                      A simulação eleva a cota em <span className="font-bold">+ {((cenarioCom.proventosResults.perc - cenarioSem.proventosResults.perc) * 100).toFixed(0)} pontos percentuais</span>.
+                      {proventosResults.proventoTipo === 'integralidade'
+                        ? 'Enquadrado na integralidade pela data de ingresso (sem redutor de cota).'
+                        : proventosResults.proventoTipo === 'media_100'
+                          ? 'Pedágio 100% (Inciso II): alíquota fixa de 100% da média.'
+                          : <>A simulação altera a cota em <span className="font-bold">{((cenarioCom.proventosResults.perc - cenarioSem.proventosResults.perc) * 100) >= 0 ? '+' : ''}{((cenarioCom.proventosResults.perc - cenarioSem.proventosResults.perc) * 100).toFixed(0)} pontos percentuais</span>.</>}
                     </div>
                   </div>
 
@@ -3508,15 +3793,21 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                       <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Descarte de Menores (§10)</span>
                       <div className="mt-1 flex items-baseline justify-between">
                         <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
-                        <strong className="text-sm font-mono text-gray-800">{cenarioSem.proventosResults.optimizationResult?.bestK || 0} meses</strong>
+                        <strong className="text-sm font-mono text-gray-800">
+                          {cenarioSem.proventosResults.proventoTipo === 'integralidade' ? 'Não aplicável' : `${cenarioSem.proventosResults.optimizationResult?.bestK || 0} meses`}
+                        </strong>
                       </div>
                       <div className="flex items-baseline justify-between pt-1">
                         <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
-                        <strong className="text-sm font-mono text-amber-600">{cenarioCom.proventosResults.optimizationResult?.bestK || 0} meses</strong>
+                        <strong className="text-sm font-mono text-amber-600">
+                          {cenarioCom.proventosResults.proventoTipo === 'integralidade' ? 'Não aplicável' : `${cenarioCom.proventosResults.optimizationResult?.bestK || 0} meses`}
+                        </strong>
                       </div>
                     </div>
                     <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
-                      Número de meses descartados para obter a maior média de provento de cada cenário.
+                      {proventosResults.proventoTipo === 'integralidade'
+                        ? 'Na integralidade não há cálculo de média nem descarte de contribuições.'
+                        : 'Número de meses descartados para obter a maior média de provento de cada cenário.'}
                     </div>
                   </div>
 
@@ -3534,8 +3825,8 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                       </div>
                     </div>
                     <div className="text-[10px] bg-amber-100 rounded p-1.5 text-amber-950 font-bold border border-amber-200 flex justify-between">
-                      <span>GANHO ESTIMADO:</span>
-                      <span>+ R$ {formatCurrency(cenarioCom.proventosResults.benefit - cenarioSem.proventosResults.benefit)} /mês</span>
+                      <span>DIFERENÇA ESTIMADA:</span>
+                      <span>{(cenarioCom.proventosResults.benefit - cenarioSem.proventosResults.benefit) >= 0 ? '+ ' : '- '}R$ {formatCurrency(Math.abs(cenarioCom.proventosResults.benefit - cenarioSem.proventosResults.benefit))} /mês</span>
                     </div>
                   </div>
                 </div>
@@ -3683,9 +3974,129 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
           {opts.proventos && (
             <div className="space-y-6">
-              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">{secProvNum}. Estimativa de Proventos a Conceder</h4>
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">{secProvNum}. Estimativa de Proventos a Conceder</h4>
+                {(() => {
+                  const aplicaveisRegras = regrasResults.filter((r: any) => r.aplicavel);
+                  if (aplicaveisRegras.length <= 1) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg border border-slate-200 print:hidden">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase px-2">Simular pela regra:</span>
+                      {aplicaveisRegras.map((r: any) => {
+                        const isSelected = proventosResults.regraAplicadaNome === r.nome;
+                        return (
+                          <button
+                            key={r.nome}
+                            type="button"
+                            onClick={() => setSelectedRuleName(r.nome)}
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#004b8d] text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                            }`}
+                          >
+                            {r.nome.replace(' (Art. 6º)', '').replace(' (Art. 11)', '').replace(' (Art. 10)', '')}{r.isVantajosa ? ' ★' : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
 
-              {proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0 ? (() => {
+              {/* Banner de Enquadramento Legal pelo Ingresso */}
+              <div className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                proventosResults.proventoTipo === 'integralidade'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : proventosResults.proventoTipo === 'media_100'
+                    ? 'bg-blue-50 border-blue-200 text-blue-950'
+                    : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}>
+                <div className="space-y-0.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75 block">
+                    Enquadramento pela Data de Ingresso ({sim.ingressoCmc ? new Date(sim.ingressoCmc + 'T00:00:00').toLocaleDateString('pt-BR') : 'N/A'})
+                  </span>
+                  <strong className="text-sm block">{proventosResults.regraAplicadaNome} — {proventosResults.regraProventosLabel}</strong>
+                </div>
+                <span className={`px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide shrink-0 self-start sm:self-center ${
+                  proventosResults.proventoTipo === 'integralidade'
+                    ? 'bg-emerald-600 text-white'
+                    : proventosResults.proventoTipo === 'media_100'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-700 text-white'
+                }`}>
+                  {proventosResults.proventoTipo === 'integralidade'
+                    ? 'Integralidade e Paridade'
+                    : proventosResults.proventoTipo === 'media_100'
+                      ? '100% da Média'
+                      : 'Média + Cota 60%/2%'}
+                </span>
+              </div>
+
+              {proventosResults.proventoTipo === 'integralidade' && proventosResults.integralidadeDetails ? (() => {
+                const det = proventosResults.integralidadeDetails;
+                return (
+                  <div className="bg-emerald-50/70 border-2 border-emerald-400 rounded-xl p-6 space-y-5 shadow-sm">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-emerald-200">
+                      <div>
+                        <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded font-extrabold uppercase tracking-wide">
+                          Ingresso até 31/12/2003
+                        </span>
+                        <h5 className="text-base font-bold text-emerald-950 mt-1">
+                          Provento por Integralidade e Paridade (Última Remuneração do Cargo Efetivo)
+                        </h5>
+                      </div>
+                      <div className="text-left sm:text-right">
+                        <span className="text-[10px] font-bold text-emerald-700 uppercase block">Faixa na Elegibilidade</span>
+                        <strong className="text-lg font-mono text-emerald-950">Faixa {det.bandName}</strong>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div className="bg-white rounded-lg p-3.5 border border-emerald-200">
+                        <span className="block text-[10px] text-emerald-700 font-bold uppercase tracking-wider mb-1">Vencimento Básico (Faixa {det.bandName})</span>
+                        <strong className="text-lg font-mono font-bold text-slate-900">R$ {formatCurrency(det.base)}</strong>
+                      </div>
+                      <div className="bg-white rounded-lg p-3.5 border border-emerald-200">
+                        <span className="block text-[10px] text-emerald-700 font-bold uppercase tracking-wider mb-1">Responsabilidade Técnica (30%)</span>
+                        <strong className="text-lg font-mono font-bold text-slate-900">R$ {formatCurrency(det.techVal)}</strong>
+                      </div>
+                      <div className="bg-white rounded-lg p-3.5 border border-emerald-200">
+                        <span className="block text-[10px] text-emerald-700 font-bold uppercase tracking-wider mb-1">Adicional Tempo Serviço ({(det.atsPercent * 100).toFixed(0)}%)</span>
+                        <strong className="text-lg font-mono font-bold text-slate-900">R$ {formatCurrency(det.atsVal)}</strong>
+                      </div>
+                      <div className="bg-emerald-700 text-white rounded-lg p-3.5 shadow-xs">
+                        <span className="block text-[10px] text-emerald-100 font-bold uppercase tracking-wider mb-1">Provento Integral Base (100%)</span>
+                        <strong className="text-xl font-mono font-extrabold">R$ {formatCurrency(proventosResults.benefit)}</strong>
+                      </div>
+                    </div>
+
+                    {(det.carrGrat > 0 || det.redutor > 0) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {det.carrGrat > 0 && (
+                          <div className="bg-white rounded-lg p-3 border border-emerald-200 flex justify-between items-center text-xs">
+                            <span className="font-bold text-emerald-800 uppercase">Gratificação Inerente ao Cargo:</span>
+                            <strong className="font-mono text-sm text-slate-900">R$ {formatCurrency(det.carrGrat)}</strong>
+                          </div>
+                        )}
+                        {det.redutor > 0 && (
+                          <div className="bg-amber-50 rounded-lg p-3 border border-amber-300 flex justify-between items-center text-xs">
+                            <span className="font-bold text-amber-900 uppercase">Redutor Teto Constitucional Aplicado:</span>
+                            <strong className="font-mono text-sm text-amber-900">- R$ {formatCurrency(det.redutor)}</strong>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t border-emerald-200 text-xs text-emerald-900 flex items-start gap-2 leading-relaxed">
+                      <CheckCircle size={16} className="text-emerald-700 shrink-0 mt-0.5" />
+                      <span>
+                        Na regra de <strong>Integralidade e Paridade</strong> ({proventosResults.regraAplicadaNome}), o valor básico da aposentadoria corresponde a <strong>100% da remuneração permanente do cargo efetivo</strong> na data da aposentadoria, não se aplicando média salarial pós-07/1994 nem descarte de contribuições (§ 10). Eventual FG ou Estímulo Acadêmico incorpora-se separadamente via <strong>Gratificação Especial (GE)</strong>.
+                      </span>
+                    </div>
+                  </div>
+                );
+              })() : proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0 ? (() => {
                 const opt = proventosResults.optimizationResult;
                 return (
                   <div className="space-y-6">
@@ -3707,7 +4118,9 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                             </div>
                             
                             <div>
-                              <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">Alíquota do Benefício (Cota)</span>
+                              <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">
+                                {proventosResults.proventoTipo === 'media_100' ? 'Alíquota Fixa (Pedágio 100% — Inciso II)' : 'Alíquota do Benefício (Cota)'}
+                              </span>
                               <strong className="text-2xl text-slate-800 font-bold tracking-tight">{(opt.originalPerc * 100).toFixed(2)}%</strong>
                             </div>
 
@@ -3755,7 +4168,11 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                             </div>
                             
                             <div>
-                              <span className="block text-[10px] text-emerald-600 font-bold uppercase tracking-wider mb-1">Alíquota Ajustada (Perda de {opt.bestK} meses)</span>
+                              <span className="block text-[10px] text-emerald-600 font-bold uppercase tracking-wider mb-1">
+                                {proventosResults.proventoTipo === 'media_100'
+                                  ? `Alíquota Fixa (Descarte de ${opt.bestK} meses respeitando o pedágio)`
+                                  : `Alíquota Ajustada (Perda de ${opt.bestK} meses)`}
+                              </span>
                               <strong className="text-2xl text-emerald-900 font-bold tracking-tight">{(opt.bestPerc * 100).toFixed(2)}%</strong>
                             </div>
 
@@ -3812,7 +4229,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                         <div className="flex items-center gap-2">
                           <TrendingUp size={20} />
                           <div>
-                            <span className="text-xs text-emerald-100 block font-medium uppercase tracking-wider leading-none mb-1">Ganho Financeiro Mensal Líquero</span>
+                            <span className="text-xs text-emerald-100 block font-medium uppercase tracking-wider leading-none mb-1">Ganho Financeiro Mensal Líquido</span>
                             <span className="text-[11px] text-white">Descarte otimizado de {opt.bestK} menor(es) contribuição(ões) no histórico previdenciário.</span>
                           </div>
                         </div>
@@ -3895,7 +4312,11 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                       <strong className="text-2xl text-slate-800 font-bold tracking-tight">R$ {formatCurrency(proventosResults.average)}</strong>
                     </div>
                     <div>
-                      <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">Cota Progressiva (LC 133/2021)</span>
+                      <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">
+                        {proventosResults.proventoTipo === 'media_100'
+                          ? 'Alíquota Fixa (Pedágio 100% — Inciso II)'
+                          : 'Cota Progressiva (LC 133/2021)'}
+                      </span>
                       <strong className="text-2xl text-slate-800 font-bold tracking-tight">{(proventosResults.perc * 100).toFixed(2)}%</strong>
                     </div>
                     <div>
@@ -3905,13 +4326,13 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                       </strong>
                     </div>
                     <div>
-                      <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">Benefício Teto de Proventos</span>
+                      <span className="block text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1">Benefício Base de Proventos</span>
                       <strong className="text-2xl text-slate-900 font-bold tracking-tight font-mono">R$ {formatCurrency(proventosResults.benefit)}</strong>
                     </div>
                   </div>
                   <div className="mt-4 pt-4 border-t border-slate-200 text-xs text-slate-600 flex gap-4">
                     <span><strong>Meses no Histórico:</strong> {proventosResults.histCount} contribuições informadas.</span>
-                    <span><strong>Extensão Trabalhada:</strong> {sim.extensionMonths ?? 0} {sim.extensionMonths === 1 ? 'mês projetado' : 'meses projetados'} a mais para cota percentual.</span>
+                    <span><strong>Extensão Trabalhada:</strong> {sim.extensionMonths ?? 0} {sim.extensionMonths === 1 ? 'mês projetado' : 'meses projetados'} a mais.</span>
                   </div>
                   {proventosResults.optimizationResult && (
                     <div className="mt-5 pt-4 border-t border-slate-200 flex items-start gap-4">
@@ -3931,6 +4352,53 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
               {sim.extensionMonths && sim.extensionMonths > 0 ? (() => {
                 const yearsTotal = proventosResults.yearsTotal || 0;
                 const mediaSalarialGeral = proventosResults.average || 0;
+                const selectedExt = sim.extensionMonths || 0;
+
+                if (proventosResults.proventoTipo === 'integralidade' && proventosResults.integralidadeProjection) {
+                  const intProjs = proventosResults.integralidadeProjection;
+                  return (
+                    <div className="border border-slate-200 bg-slate-50/50 rounded-xl p-5 sm:p-6 space-y-5">
+                      <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200">
+                        <div className="p-2 text-white rounded-lg flex items-center justify-center bg-emerald-600">
+                          <TrendingUp size={18} />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-800 uppercase tracking-normal">Prospecção de Futuro: Evolução da Integralidade</h3>
+                          <p className="text-xs text-slate-600">Impacto da permanência no cargo efetivo sobre Faixa de Carreira e ATS (100% da última remuneração)</p>
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                        <table className="w-full text-left border-collapse text-xs font-sans">
+                          <thead>
+                            <tr className="border-b border-slate-200 bg-slate-50 text-slate-700 font-bold">
+                              <th className="py-2.5 px-3">Tempo Adicional</th>
+                              <th className="py-2.5 px-3 text-center">Faixa Projetada</th>
+                              <th className="py-2.5 px-3 text-center">ATS</th>
+                              <th className="py-2.5 px-3 text-right">Provento Integral (100%)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {intProjs.map((p: any) => {
+                              const isSelected = p.ext === selectedExt;
+                              return (
+                                <tr key={p.ext} className={`border-b last:border-0 ${isSelected ? 'bg-amber-50/70 border-l-[3px] border-l-amber-500 font-bold text-amber-950' : ''}`}>
+                                  <td className="py-2.5 px-3 font-semibold flex items-center gap-1.5">
+                                    {isSelected && <span className="text-[9px] bg-amber-500 text-white rounded px-1.5 py-0.5 uppercase tracking-wider">Cenário Ativo</span>}
+                                    {p.ext === 0 ? 'Elegibilidade Imediata' : `+ ${p.ext / 12} ${p.ext === 12 ? 'ano' : 'anos'}`}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-center font-mono">Faixa {p.bandName}</td>
+                                  <td className="py-2.5 px-3 text-center font-mono">{(p.atsPercent * 100).toFixed(0)}%</td>
+                                  <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-800">R$ {formatCurrency(p.benefit)}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
                   <div className="border border-slate-205 bg-slate-50/50 rounded-xl p-5 sm:p-6 space-y-6" style={{ borderColor: '#e2e8f0' }}>
                 <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200">
@@ -3945,7 +4413,15 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
                 <div className="text-xs text-slate-600 leading-relaxed max-w-3xl">
                   <p>
-                    A regra de proventos do município incrementa a sua quota de aposentadoria em <strong>2% para cada ano de trabalho adicional</strong> que excede 20 anos de contribuição (limitado ao teto de 100%). Abaixo, veja a projeção financeira real de sua aposentadoria ao optar por estender a permanência no cargo por até 4 anos:
+                    {proventosResults.proventoTipo === 'media_100' ? (
+                      <>
+                        No <strong>Pedágio 100% (Art. 11, § 2º, II)</strong>, a alíquota é fixa em <strong>100% da média aritmética</strong> (não depende de cota progressiva 60% + 2%). Permanecer trabalhando mais tempo impacta a média pelas novas contribuições e amplia a margem para descarte pelo § 10.
+                      </>
+                    ) : (
+                      <>
+                        A regra de proventos do município incrementa a sua quota de aposentadoria em <strong>2% para cada ano de trabalho adicional</strong> que excede 20 anos de contribuição (limitado ao teto de 100%). Abaixo, veja a projeção financeira real de sua aposentadoria ao optar por estender a permanência no cargo por até 4 anos:
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -3958,7 +4434,6 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                     <div className="relative w-full overflow-hidden flex justify-center">
                       {(() => {
                         const yearsTotalBase = yearsTotal - ((sim.extensionMonths || 0) / 12);
-                        const selectedExt = sim.extensionMonths || 0;
                         const extScenarios = [0, 12, 24, 36, 48];
                         
                         if (selectedExt > 0 && !extScenarios.includes(selectedExt)) {
@@ -3968,16 +4443,16 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
                         const projections = extScenarios.map(ext => {
                           const yearsTotalOriginalExt = yearsTotalBase + (ext / 12);
-                          let percOriginalExt = 0.60;
-                          if (sim.ingressoCmc) {
+                          let percOriginalExt = proventosResults.proventoTipo === 'media_100' ? 1.0 : 0.60;
+                          if (proventosResults.proventoTipo !== 'media_100' && sim.ingressoCmc) {
                             percOriginalExt = 0.60 + (yearsTotalOriginalExt > 20 ? (Math.floor(yearsTotalOriginalExt) - 20) * 0.02 : 0);
                             percOriginalExt = Math.min(Math.max(percOriginalExt, 0.60), 1.0);
                           }
                           const benefitOriginalExt = mediaSalarialGeral * percOriginalExt;
 
                           const yearsTotalOptimizedExt = Math.max(0, yearsTotalOriginalExt - (proventosResults.optimizationResult?.bestK || 0) / 12);
-                          let percOptimizedExt = 0.60;
-                          if (sim.ingressoCmc) {
+                          let percOptimizedExt = proventosResults.proventoTipo === 'media_100' ? 1.0 : 0.60;
+                          if (proventosResults.proventoTipo !== 'media_100' && sim.ingressoCmc) {
                             percOptimizedExt = 0.60 + (yearsTotalOptimizedExt > 20 ? (Math.floor(yearsTotalOptimizedExt) - 20) * 0.02 : 0);
                             percOptimizedExt = Math.min(Math.max(percOptimizedExt, 0.60), 1.0);
                           }
@@ -4119,7 +4594,6 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                         <tbody>
                           {(() => {
                             const yearsTotalBase = yearsTotal - ((sim.extensionMonths || 0) / 12);
-                            const selectedExt = sim.extensionMonths || 0;
                             const extScenarios = [0, 12, 24, 36, 48];
                             
                             if (selectedExt > 0 && !extScenarios.includes(selectedExt)) {
@@ -4129,16 +4603,16 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
                             return extScenarios.map((ext) => {
                               const yearsTotalOriginalExt = yearsTotalBase + (ext / 12);
-                              let percOriginalExt = 0.60;
-                              if (sim.ingressoCmc) {
+                              let percOriginalExt = proventosResults.proventoTipo === 'media_100' ? 1.0 : 0.60;
+                              if (proventosResults.proventoTipo !== 'media_100' && sim.ingressoCmc) {
                                 percOriginalExt = 0.60 + (yearsTotalOriginalExt > 20 ? (Math.floor(yearsTotalOriginalExt) - 20) * 0.02 : 0);
                                 percOriginalExt = Math.min(Math.max(percOriginalExt, 0.60), 1.0);
                               }
                               const benefitOriginalExt = mediaSalarialGeral * percOriginalExt;
 
                               const yearsTotalOptimizedExt = Math.max(0, yearsTotalOriginalExt - (proventosResults.optimizationResult?.bestK || 0) / 12);
-                              let percOptimizedExt = 0.60;
-                              if (sim.ingressoCmc) {
+                              let percOptimizedExt = proventosResults.proventoTipo === 'media_100' ? 1.0 : 0.60;
+                              if (proventosResults.proventoTipo !== 'media_100' && sim.ingressoCmc) {
                                 percOptimizedExt = 0.60 + (yearsTotalOptimizedExt > 20 ? (Math.floor(yearsTotalOptimizedExt) - 20) * 0.02 : 0);
                                 percOptimizedExt = Math.min(Math.max(percOptimizedExt, 0.60), 1.0);
                               }
@@ -4187,7 +4661,9 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                 <div className="bg-[#004b8d] text-white p-6 rounded-xl flex flex-col md:flex-row justify-between items-center shadow-lg mt-4">
                   <div>
                     <span className="font-bold uppercase tracking-wider text-sm md:text-base block">Benefício Final Combinado Estimado</span>
-                    <span className="text-xs md:text-sm text-blue-200 mt-1 block">Soma de Proventos (Média/Cota) + Gratificação Especial Incorporada.</span>
+                    <span className="text-xs md:text-sm text-blue-200 mt-1 block">
+                      Soma de Proventos ({proventosResults.proventoTipo === 'integralidade' ? 'Integralidade' : proventosResults.proventoTipo === 'media_100' ? '100% da Média' : 'Média/Cota'}) + Gratificação Especial Incorporada.
+                    </span>
                   </div>
                   <span className="text-3xl md:text-4xl font-bold tracking-tight mt-4 md:mt-0">
                     R$ {formatCurrency(proventosResults.benefit + proventosResults.geTotal)}
