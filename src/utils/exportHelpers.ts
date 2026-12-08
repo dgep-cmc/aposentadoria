@@ -99,7 +99,10 @@ export function exportToPDF(
   calculatedDiasINSS: number,
   opts?: any
 ) {
+  const showRegras = opts?.regras !== false;
   const showGE = opts?.ge !== false;
+  const showProventos = opts?.proventos !== false;
+  let secNum = 1;
   // Create jsPDF document
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -140,7 +143,13 @@ export function exportToPDF(
   doc.setFont('Helvetica', 'bold');
   doc.setFontSize(12.5);
   doc.setTextColor(0, 47, 90);
-  doc.text('DGEP - APOSENTADORIA E PROVENTOS', titleX, 12);
+  doc.text(
+    showProventos
+      ? 'DGEP - APOSENTADORIA E PROVENTOS'
+      : 'DGEP - SIMULAÇÃO DE DATAS E ELEGIBILIDADE',
+    titleX,
+    12
+  );
   
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -148,7 +157,13 @@ export function exportToPDF(
   doc.text('Diretoria de Gestão de Pessoas — DGEP', titleX, 17.5);
   doc.setFontSize(7.5);
   doc.setTextColor(110, 110, 110);
-  doc.text('Dossiê Analítico de Simulação de Aposentadoria • Lei Complementar nº 133/2021', titleX, 22.5);
+  doc.text(
+    showProventos
+      ? 'Dossiê Analítico de Simulação de Aposentadoria • Lei Complementar nº 133/2021'
+      : 'Estudo de Datas, Tempos e Regras Previdenciárias (Sem Proventos) • LC nº 133/2021',
+    titleX,
+    22.5
+  );
 
   // Box 0: Server Identity Block
   const serverDetailsGrid = [
@@ -184,50 +199,53 @@ export function exportToPDF(
   });
 
   // Box 1: IPMC Rules Compatibility Grid
-  const rulesRows = regrasResults.map((r: any) => {
-    const isApplicable = !!r.aplicavel;
-    const status = isApplicable ? (r.isVantajosa ? 'SIM (Mais Vantajosa)' : 'SIM') : 'NÃO COMPATÍVEL';
-    const evalDate = isApplicable ? (r.data ? formatDate(r.data) : 'Imediata') : 'N/A';
-    const proventos = r.proventos || 'N/A';
-    
-    let idade = 'N/A';
-    if (isApplicable && r.detalhes?.idade) {
-      const fullAge = calcularIdadeCompleta(sim.dataNascimento, r.data);
-      idade = `${r.detalhes.idade} anos\n(${fullAge})`;
-    }
-    
-    let pontos = 'N/A';
-    if (isApplicable && r.nome === "Regra de Pontos (Art. 10)" && r.detalhes?.pontos) {
-      pontos = `${r.detalhes.pontos.toFixed(2)} pts`;
-    } else if (isApplicable) {
-      pontos = 'N/A (S/ Pontos)';
-    }
+  if (showRegras) {
+    const regrasSecNum = secNum++;
+    const rulesRows = regrasResults.map((r: any) => {
+      const isApplicable = !!r.aplicavel;
+      const status = isApplicable ? (r.isVantajosa ? 'SIM (Mais Vantajosa)' : 'SIM') : 'NÃO COMPATÍVEL';
+      const evalDate = isApplicable ? (r.data ? formatDate(r.data) : 'Imediata') : 'N/A';
+      const proventos = r.proventos || 'N/A';
+      
+      let idade = 'N/A';
+      if (isApplicable && r.detalhes?.idade) {
+        const fullAge = calcularIdadeCompleta(sim.dataNascimento, r.data);
+        idade = `${r.detalhes.idade} anos\n(${fullAge})`;
+      }
+      
+      let pontos = 'N/A';
+      if (isApplicable && r.nome === "Regra de Pontos (Art. 10)" && r.detalhes?.pontos) {
+        pontos = `${r.detalhes.pontos.toFixed(2)} pts`;
+      } else if (isApplicable) {
+        pontos = 'N/A (S/ Pontos)';
+      }
 
-    const pendencias = isApplicable ? 'Requisitos atingidos' : (r.motivo || 'Faltam requisitos constitutivos');
-    return [r.nome, status, evalDate, proventos, idade, pontos, pendencias];
-  });
+      const pendencias = isApplicable ? 'Requisitos atingidos' : (r.motivo || 'Faltam requisitos constitutivos');
+      return [r.nome, status, evalDate, proventos, idade, pontos, pendencias];
+    });
 
-  autoTable(doc, {
-    startY: (doc as any).lastAutoTable.finalY + 6,
-    margin: { left: 15, right: 15 },
-    head: [
-      [{ content: '1. ELEGIBILIDADE E REGRAS DE TRANSIÇÃO (PREVIDÊNCIA IPMC)', colSpan: 7, styles: { halign: 'left', fillColor: [0, 75, 141] } }],
-      ['Regra Previdenciária', 'Aplicável', 'Data Elegibilidade', 'Regência Proventos', 'Idade Mín.', 'Pontos', 'Observações / Motivos impeditivos']
-    ],
-    body: rulesRows,
-    theme: 'grid',
-    styles: { fontSize: 7, cellPadding: 1.8, font: 'Helvetica' },
-    headStyles: { fontStyle: 'bold', fillColor: [0, 75, 141] },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 35 },
-      1: { cellWidth: 18 },
-      2: { cellWidth: 18 },
-      3: { cellWidth: 18 },
-      4: { cellWidth: 32 },
-      5: { cellWidth: 19 },
-      6: { cellWidth: 40 }
-    }
-  });
+    autoTable(doc, {
+      startY: (doc as any).lastAutoTable.finalY + 6,
+      margin: { left: 15, right: 15 },
+      head: [
+        [{ content: `${regrasSecNum}. ELEGIBILIDADE E REGRAS DE TRANSIÇÃO (PREVIDÊNCIA IPMC)`, colSpan: 7, styles: { halign: 'left', fillColor: [0, 75, 141] } }],
+        ['Regra Previdenciária', 'Aplicável', 'Data Elegibilidade', 'Regência Legal', 'Idade Mín.', 'Pontos', 'Observações / Motivos impeditivos']
+      ],
+      body: rulesRows,
+      theme: 'grid',
+      styles: { fontSize: 7, cellPadding: 1.8, font: 'Helvetica' },
+      headStyles: { fontStyle: 'bold', fillColor: [0, 75, 141] },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 35 },
+        1: { cellWidth: 18 },
+        2: { cellWidth: 18 },
+        3: { cellWidth: 18 },
+        4: { cellWidth: 32 },
+        5: { cellWidth: 19 },
+        6: { cellWidth: 40 }
+      }
+    });
+  }
 
   // Box 2: Gratificação Especial Retributiva (GE)
   if (showGE && geResults && (geResults.fgs.length > 0 || geResults.stims.length > 0)) {
@@ -243,11 +261,12 @@ export function exportToPDF(
     
     geRows.push([{ content: 'VALOR INTEGRAL RETRIBUTIVO INCORPORADO (GE):', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold' } }, { content: `R$ ${formatCurrency(geResults.totalFGs + geResults.totalStims)}`, styles: { fontStyle: 'bold', textColor: [0, 75, 141], halign: 'right' } }]);
 
+    const geSecNum = secNum++;
     autoTable(doc, {
       startY: (doc as any).lastAutoTable.finalY + 6,
       margin: { left: 15, right: 15 },
       head: [
-        [{ content: '2. INCORPORAÇÃO DE PARCELAS EXTRAORDINÁRIAS - GRATIFICAÇÃO ESPECIAL (GE)', colSpan: 4, styles: { halign: 'left', fillColor: [0, 75, 141] } }],
+        [{ content: `${geSecNum}. INCORPORAÇÃO DE PARCELAS EXTRAORDINÁRIAS - GRATIFICAÇÃO ESPECIAL (GE)`, colSpan: 4, styles: { halign: 'left', fillColor: [0, 75, 141] } }],
         ['Modalidade de Incorporação', 'Detalhamento Técnico', 'Carência Mensal', 'Ganho Estimado (R$)']
       ],
       body: geRows,
@@ -263,9 +282,10 @@ export function exportToPDF(
     });
   }
 
-  // Box 3: Estimativa de Proventos a Conceder - Emphasizing Optimized Scenario
-  const hasOpt = proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0;
-  const totalGEToAdd = (showGE && geResults ? (geResults.totalFGs + geResults.totalStims) : 0);
+  // Box 3, 4, 5 e Anexo de Memória: somente se "Proventos" estiver habilitado
+  if (showProventos) {
+    const hasOpt = proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0;
+    const totalGEToAdd = (showGE && geResults ? (geResults.totalFGs + geResults.totalStims) : 0);
   
   let proventosHeaders = ['Parâmetro de Cálculo', 'Valor Mensal Estimado'];
   let proventosRows: any[] = [];
@@ -311,8 +331,9 @@ export function exportToPDF(
     }
   }
 
+  const provSecNum = secNum++;
   const proventosHead: any[] = [
-    [{ content: '3. DEMONSTRATIVO FINANCEIRO ESTIMADO DE PROVENTOS', colSpan: hasOpt ? 3 : 2, styles: { halign: 'left', fillColor: [16, 185, 129] as [number, number, number] } }]
+    [{ content: `${provSecNum}. DEMONSTRATIVO FINANCEIRO ESTIMADO DE PROVENTOS`, colSpan: hasOpt ? 3 : 2, styles: { halign: 'left', fillColor: [16, 185, 129] as [number, number, number] } }]
   ];
   if (hasOpt) {
     proventosHead.push(proventosHeaders);
@@ -361,11 +382,12 @@ export function exportToPDF(
       ['GANHO FINANCEIRO LÍQUIDO MENSAL ADICIONAL:', { content: `+ R$ ${formatCurrency(opt.bestBenefit - opt.originalBenefit)}/mês à sua previdência!`, colSpan: 3, styles: { fontStyle: 'bold' as const, textColor: [16, 185, 129] } }]
     ];
 
+    const optSecNum = secNum++;
     autoTable(doc, {
       startY: (doc as any).lastAutoTable.finalY + 6,
       margin: { left: 15, right: 15 },
       head: [
-        [{ content: `4. EXCLUSÃO COM LIMITE DE 20% DOS MENORES SALÁRIOS (§ 10 Art. 15 L.C. 133/21) - CENÁRIO RECOMENDADO`, colSpan: 4, styles: { halign: 'left', fillColor: [79, 70, 229] } }],
+        [{ content: `${optSecNum}. EXCLUSÃO COM LIMITE DE 20% DOS MENORES SALÁRIOS (§ 10 Art. 15 L.C. 133/21) - CENÁRIO RECOMENDADO`, colSpan: 4, styles: { halign: 'left', fillColor: [79, 70, 229] } }],
         ['Cenário Analisado', 'Média Salarial Resultante', 'Alíquota Coeficiente', 'Provento de Benefício Mensal']
       ],
       body: optRows,
@@ -453,11 +475,12 @@ export function exportToPDF(
     ];
   });
 
+  const projSecNum = secNum++;
   autoTable(doc, {
     startY: (doc as any).lastAutoTable.finalY + 6,
     margin: { left: 15, right: 15 },
     head: [
-      [{ content: '5. PROSPECÇÃO DE FUTURO: IMPACTO DE CONTINUAR TRABALHANDO MAIS TEMPO', colSpan: 5, styles: { halign: 'left', fillColor: [5, 150, 105] } }],
+      [{ content: `${projSecNum}. PROSPECÇÃO DE FUTURO: IMPACTO DE CONTINUAR TRABALHANDO MAIS TEMPO`, colSpan: 5, styles: { halign: 'left', fillColor: [5, 150, 105] } }],
       ['Tempo de Serviço Adicional', 'Quota Coeficiente', 'Proventos Sem Descarte', 'Proventos Com Descarte (§10)', 'Ganho Líquido Otimizado']
     ],
     body: projectionRows,
@@ -697,6 +720,7 @@ export function exportToPDF(
     (doc as any).lastAutoTable = (doc as any).lastAutoTable || {};
     (doc as any).lastAutoTable.finalY = currentY;
   }
+  } // Fim de if (showProventos)
 
   // Assinatura / Encerramento Institucional Padronizado
   let finalY = ((doc as any).lastAutoTable?.finalY || 200) + 14;
@@ -718,7 +742,13 @@ export function exportToPDF(
   doc.setFontSize(7.2);
   doc.setTextColor(71, 85, 105);
   doc.text('Este dossiê constitui simulação computacional baseada estritamente nos dados históricos informados no cadastro.', 18, finalY + 9.2);
-  doc.text('Os valores são indicativos para planejamento previdenciário e sujeitos à conferência formal pelo setor competente e IPMC.', 18, finalY + 13.4);
+  doc.text(
+    showProventos || showGE
+      ? 'Os valores são indicativos para planejamento previdenciário e sujeitos à conferência formal pelo setor competente e IPMC.'
+      : 'As datas e tempos apurados são indicativos para planejamento previdenciário e sujeitos à conferência formal pelo setor competente e IPMC.',
+    18,
+    finalY + 13.4
+  );
 
   let signY = finalY + 24;
   if (signY > 258) {
@@ -771,7 +801,10 @@ export function exportToPDF(
   }
 
   // Save the PDF
-  const filename = `Dossie_Aposentadoria_${sim.nome?.trim().replace(/\s+/g, '_') || 'Servidor'}.pdf`;
+  const safeNomePdf = sim.nome?.trim().replace(/\s+/g, '_') || 'Servidor';
+  const filename = showProventos
+    ? `Dossie_Aposentadoria_${safeNomePdf}.pdf`
+    : `Simulacao_Datas_${safeNomePdf}.pdf`;
   doc.save(filename);
 }
 
@@ -787,7 +820,10 @@ export function exportToExcel(
   calculatedDiasINSS: number,
   opts?: any
 ) {
+  const showRegras = opts?.regras !== false;
   const showGE = opts?.ge !== false;
+  const showProventos = opts?.proventos !== false;
+  let secNum = 1;
   let csvContent = '\uFEFF'; // Excel UTF-8 BOM indicator
 
   // Section Header Function
@@ -802,7 +838,7 @@ export function exportToExcel(
 
   // Header
   addRow(['SIMULADOR DE APOSENTADORIA DGEP - CÂMARA MUNICIPAL DE CURITIBA']);
-  addRow(['Relatório Analítico de Proventos Consolidados']);
+  addRow([showProventos ? 'Relatório Analítico de Proventos Consolidados' : 'Relatório Analítico de Datas, Tempos e Elegibilidade']);
   addRow(['Data de Emissão:', new Date().toLocaleString('pt-BR')]);
 
   const activeRule = regrasResults.find((r: any) => r.isVantajosa);
@@ -841,24 +877,26 @@ export function exportToExcel(
   addRow(['Tempo Total de Contribuição Consolidado (Anos, Meses, Dias)', formatarTempoCompleto(Math.floor(totalDiasContribConsolidado))]);
 
   // Section: IPMC Regras Previdenciárias
-  addSection('1. COMPATIBILIDADE E REGRAS DE INGRESSO (IPMC)');
-  addRow(['Regra Analisada', 'Resultado Elegibilidade', 'Previsão de Data', 'Forma de Proventos', 'Idade Requisito', 'Pontuação Obtida', 'Pendências Pendentes / Detalhes']);
-  regrasResults.forEach((r: any) => {
-    const isApplicable = !!r.aplicavel;
-    addRow([
-      r.nome,
-      isApplicable ? (r.isVantajosa ? 'SIM (Mais Vantajosa)' : 'SIM') : 'NÃO COMPATÍVEL',
-      isApplicable ? (r.data ? formatDate(r.data) : 'Imediata') : 'N/A',
-      r.proventos || 'N/A',
-      r.detalhes?.idade ? `${r.detalhes.idade} anos` : 'N/A',
-      r.detalhes?.pontos ? r.detalhes.pontos.toFixed(2) : 'N/A',
-      isApplicable ? 'Requisitos atingidos' : (r.motivo || 'Falta carência de requisitos')
-    ]);
-  });
+  if (showRegras) {
+    addSection(`${secNum++}. COMPATIBILIDADE E REGRAS DE INGRESSO (IPMC)`);
+    addRow(['Regra Analisada', 'Resultado Elegibilidade', 'Previsão de Data', 'Forma de Proventos', 'Idade Requisito', 'Pontuação Obtida', 'Pendências Pendentes / Detalhes']);
+    regrasResults.forEach((r: any) => {
+      const isApplicable = !!r.aplicavel;
+      addRow([
+        r.nome,
+        isApplicable ? (r.isVantajosa ? 'SIM (Mais Vantajosa)' : 'SIM') : 'NÃO COMPATÍVEL',
+        isApplicable ? (r.data ? formatDate(r.data) : 'Imediata') : 'N/A',
+        r.proventos || 'N/A',
+        r.detalhes?.idade ? `${r.detalhes.idade} anos` : 'N/A',
+        r.detalhes?.pontos ? r.detalhes.pontos.toFixed(2) : 'N/A',
+        isApplicable ? 'Requisitos atingidos' : (r.motivo || 'Falta carência de requisitos')
+      ]);
+    });
+  }
 
   // Section: GE details
   if (showGE && geResults && (geResults.fgs.length > 0 || geResults.stims.length > 0)) {
-    addSection('2. COBRANÇA E INCORPORAÇÃO DE PARCELAS - GRATIFICAÇÃO ESPECIAL (GE)');
+    addSection(`${secNum++}. COBRANÇA E INCORPORAÇÃO DE PARCELAS - GRATIFICAÇÃO ESPECIAL (GE)`);
     addRow(['Modalidade de Parcela', 'Nível de Referência / Função', 'Quantidade Meses Cumpridos', 'Ganhos Mensais Proporcionais (R$)']);
     
     geResults.fgs.forEach((fg: any) => {
@@ -872,9 +910,10 @@ export function exportToExcel(
     addRow(['SUMÁRIO DE INCORPORAÇÃO DE GE:', '', '', formatCurrency(geResults.totalFGs + geResults.totalStims)]);
   }
 
-  // Section: Financial Results Summary
+  // Section: Financial Results Summary (somente quando proventos estiver ativado)
+  if (showProventos) {
   const totalGEToAdd = (showGE && geResults ? (geResults.totalFGs + geResults.totalStims) : 0);
-  addSection('3. SÍNTESE MATRICIAL DE PROVENTOS PREVIDENCIÁRIOS');
+  addSection(`${secNum++}. SÍNTESE MATRICIAL DE PROVENTOS PREVIDENCIÁRIOS`);
   addRow(['Variável de Cálculo Previdenciário', 'Resultado Apurado (R$ ou %)']);
   addRow(['Média Salarial Apurada Geral', formatCurrency(proventosResults.average)]);
   addRow(['Multiplicador de Alíquota (Cota Progressiva)', `${(proventosResults.perc * 100).toFixed(2)}%`]);
@@ -885,7 +924,7 @@ export function exportToExcel(
   // Section: Optimization Model details
   if (proventosResults.optimizationResult) {
     const opt = proventosResults.optimizationResult;
-    addSection('4. DETALHAMENTO DE OTIMIZAÇÃO PREVIDENCIÁRIA (§10 L.C. 133/21)');
+    addSection(`${secNum++}. DETALHAMENTO DE OTIMIZAÇÃO PREVIDENCIÁRIA (§10 L.C. 133/21)`);
     addRow(['Indicativos de Ajustes Inteligentes']);
     addRow(['Descartes Previstos Realizados', `${opt.bestK} meses de menor contribuição externa descartados`]);
     addRow(['Média Salarial Original (Sem descartes)', formatCurrency(opt.originalAverage)]);
@@ -913,7 +952,7 @@ export function exportToExcel(
 
   // Section: Full Wage History list
   if (proventosResults.allContributions && proventosResults.allContributions.length > 0) {
-    addSection('5. DEMONSTRATIVO COMPLETO E DETALHADO DO HISTÓRICO SALARIAL INTEGRAL');
+    addSection(`${secNum++}. DEMONSTRATIVO COMPLETO E DETALHADO DO HISTÓRICO SALARIAL INTEGRAL`);
     addRow(['Competência', 'Descrição da Contribuição', 'Indicativo Pré-94', 'Valor de Contribuição Original (R$)', 'Valor Corrigido por Fatores (R$)', 'Otimização (§10) Status Descarte']);
     
     proventosResults.allContributions.forEach((item: any) => {
@@ -940,6 +979,7 @@ export function exportToExcel(
       ]);
     });
   }
+  } // Fim de if (showProventos)
 
   // Generate File Download Blob
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -947,7 +987,10 @@ export function exportToExcel(
   const link = document.createElement('a');
   link.setAttribute('href', url);
   
-  const filename = `Relatorio_Completo_Aposentadoria_${sim.nome?.trim().replace(/\s+/g, '_') || 'Servidor'}.csv`;
+  const safeNomeCsv = sim.nome?.trim().replace(/\s+/g, '_') || 'Servidor';
+  const filename = showProventos
+    ? `Relatorio_Completo_Aposentadoria_${safeNomeCsv}.csv`
+    : `Relatorio_Datas_Aposentadoria_${safeNomeCsv}.csv`;
   link.setAttribute('download', filename);
   link.style.visibility = 'hidden';
   document.body.appendChild(link);

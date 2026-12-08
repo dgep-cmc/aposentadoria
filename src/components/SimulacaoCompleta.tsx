@@ -3266,6 +3266,11 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
   const certTotalContribDias = resumoCertidaoAtual.gradeTempo.tempoTotalServicoContribuicao.totalDias;
 
   if (showReport) {
+    const isApenasDatas = !opts.proventos && !opts.ge;
+    const secRegrasNum = 1;
+    const secGeNum = (opts.regras ? 1 : 0) + 1;
+    const secProvNum = (opts.regras ? 1 : 0) + (opts.ge ? 1 : 0) + 1;
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 print:hidden">
@@ -3288,7 +3293,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                 exportToPDF(simFiltrado, regrasResults, geResults, proventosResults, calculatedDiasSP, calculatedDiasINSS, opts);
               }}
             >
-              <FilePlus size={14} /> Dossiê Completo (PDF)
+              <FilePlus size={14} /> {opts.proventos ? 'Dossiê Completo (PDF)' : 'Simulação Datas (PDF)'}
             </button>
             <button 
               className="border border-gray-300 text-gray-700 font-bold py-2 px-3.5 rounded-lg hover:bg-gray-50 hover:text-gray-900 transition-all uppercase tracking-wide text-xs flex items-center gap-1.5 bg-white shadow-xs cursor-pointer" 
@@ -3305,11 +3310,83 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
           </div>
         </div>
 
+        {/* Barra rápida de escopo da simulação (Completa vs Apenas Datas) */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 print:hidden">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider mr-1">
+              Escopo da Simulação:
+            </span>
+            <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setOpts({ regras: true, proventos: true, ge: true })}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  opts.proventos
+                    ? 'bg-[#004b8d] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <TrendingUp size={13} /> Completa (Datas + Proventos)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpts({ regras: true, proventos: false, ge: false })}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  isApenasDatas
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <Clock size={13} /> Apenas Datas (Sem Provento)
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={opts.regras}
+                onChange={(e) => setOpts(p => ({ ...p, regras: e.target.checked }))}
+                className="w-3.5 h-3.5 text-[#004b8d] rounded cursor-pointer"
+              />
+              Regras e Datas
+            </label>
+            <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={opts.proventos}
+                onChange={(e) => setOpts(p => ({ ...p, proventos: e.target.checked }))}
+                className="w-3.5 h-3.5 text-[#004b8d] rounded cursor-pointer"
+              />
+              Gerar Proventos
+            </label>
+            <label className="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={opts.ge}
+                onChange={(e) => setOpts(p => ({ ...p, ge: e.target.checked }))}
+                className="w-3.5 h-3.5 text-[#004b8d] rounded cursor-pointer"
+              />
+              Gratificação (GE)
+            </label>
+          </div>
+        </div>
+
         <div className="p-8 border border-gray-200 shadow-sm rounded-xl bg-white text-gray-900 space-y-8" id="print-container">
           <div className="text-center border-b-2 border-gray-900 pb-4">
             <h1 className="text-2xl font-bold uppercase tracking-tight">Câmara Municipal de Curitiba</h1>
             <h2 className="text-sm font-semibold uppercase text-gray-600">Diretoria de Gestão de Pessoas - DGEP</h2>
-            <h3 className="text-lg font-bold uppercase mt-2">Dossiê Analítico de Aposentadoria</h3>
+            <h3 className="text-lg font-bold uppercase mt-2">
+              {opts.proventos
+                ? 'Dossiê Analítico de Aposentadoria'
+                : 'Simulação de Datas e Elegibilidade Previdenciária'}
+            </h3>
+            {!opts.proventos && (
+              <div className="mt-2 inline-block bg-slate-100 text-slate-700 text-[11px] font-bold px-3 py-1 rounded-md border border-slate-200">
+                Modo Apenas Datas e Regras (Sem cálculo financeiro de proventos)
+              </div>
+            )}
             {sim.congelada && (
               <div className="mt-3 inline-block bg-amber-50 text-amber-800 text-xs font-bold px-3 py-1.5 rounded-lg border border-amber-200">
                 ⚠️ SIMULAÇÃO CONGELADA — Fatores de conversão vigentes na simulação (RF: {sim.fatoresCongeladosMonthYear || 'N/A'})
@@ -3405,68 +3482,110 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* 1. Impacto no Tempo e Cota */}
-                <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Tempo & Alíquota Final</span>
-                    <div className="mt-1 flex items-baseline justify-between">
-                      <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
-                      <strong className="text-sm font-mono text-gray-800">{(cenarioSem.proventosResults.perc * 100).toFixed(0)}%</strong>
+              {opts.proventos ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* 1. Impacto no Tempo e Cota */}
+                  <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Tempo & Alíquota Final</span>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
+                        <strong className="text-sm font-mono text-gray-800">{(cenarioSem.proventosResults.perc * 100).toFixed(0)}%</strong>
+                      </div>
+                      <div className="flex items-baseline justify-between pt-1">
+                        <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
+                        <strong className="text-sm font-mono text-amber-600">{(cenarioCom.proventosResults.perc * 100).toFixed(0)}%</strong>
+                      </div>
                     </div>
-                    <div className="flex items-baseline justify-between pt-1">
-                      <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
-                      <strong className="text-sm font-mono text-amber-600">{(cenarioCom.proventosResults.perc * 100).toFixed(0)}%</strong>
+                    <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
+                      A simulação eleva a cota em <span className="font-bold">+ {((cenarioCom.proventosResults.perc - cenarioSem.proventosResults.perc) * 100).toFixed(0)} pontos percentuais</span>.
                     </div>
                   </div>
-                  <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
-                    A simulação eleva a cota em <span className="font-bold">+ {((cenarioCom.proventosResults.perc - cenarioSem.proventosResults.perc) * 100).toFixed(0)} pontos percentuais</span>.
-                  </div>
-                </div>
 
-                {/* 2. Impacto nos Descartes */}
-                <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Descarte de Menores (§10)</span>
-                    <div className="mt-1 flex items-baseline justify-between">
-                      <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
-                      <strong className="text-sm font-mono text-gray-800">{cenarioSem.proventosResults.optimizationResult?.bestK || 0} meses</strong>
+                  {/* 2. Impacto nos Descartes */}
+                  <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Descarte de Menores (§10)</span>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
+                        <strong className="text-sm font-mono text-gray-800">{cenarioSem.proventosResults.optimizationResult?.bestK || 0} meses</strong>
+                      </div>
+                      <div className="flex items-baseline justify-between pt-1">
+                        <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
+                        <strong className="text-sm font-mono text-amber-600">{cenarioCom.proventosResults.optimizationResult?.bestK || 0} meses</strong>
+                      </div>
                     </div>
-                    <div className="flex items-baseline justify-between pt-1">
-                      <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
-                      <strong className="text-sm font-mono text-amber-600">{cenarioCom.proventosResults.optimizationResult?.bestK || 0} meses</strong>
+                    <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
+                      Número de meses descartados para obter a maior média de provento de cada cenário.
                     </div>
                   </div>
-                  <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
-                    Número de meses descartados para obter a maior média de provento de cada cenário.
-                  </div>
-                </div>
 
-                {/* 3. Impacto nos Proventos */}
-                <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Provento Final Estimado</span>
-                    <div className="mt-1 flex items-baseline justify-between">
-                      <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
-                      <strong className="text-sm font-mono text-gray-800">R$ {formatCurrency(cenarioSem.proventosResults.benefit)}</strong>
+                  {/* 3. Impacto nos Proventos */}
+                  <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Provento Final Estimado</span>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
+                        <strong className="text-sm font-mono text-gray-800">R$ {formatCurrency(cenarioSem.proventosResults.benefit)}</strong>
+                      </div>
+                      <div className="flex items-baseline justify-between pt-1">
+                        <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
+                        <strong className="text-sm font-mono text-amber-600">R$ {formatCurrency(cenarioCom.proventosResults.benefit)}</strong>
+                      </div>
                     </div>
-                    <div className="flex items-baseline justify-between pt-1">
-                      <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
-                      <strong className="text-sm font-mono text-amber-600">R$ {formatCurrency(cenarioCom.proventosResults.benefit)}</strong>
+                    <div className="text-[10px] bg-amber-100 rounded p-1.5 text-amber-950 font-bold border border-amber-200 flex justify-between">
+                      <span>GANHO ESTIMADO:</span>
+                      <span>+ R$ {formatCurrency(cenarioCom.proventosResults.benefit - cenarioSem.proventosResults.benefit)} /mês</span>
                     </div>
-                  </div>
-                  <div className="text-[10px] bg-amber-100 rounded p-1.5 text-amber-950 font-bold border border-amber-200 flex justify-between">
-                    <span>GANHO ESTIMADO:</span>
-                    <span>+ R$ {formatCurrency(cenarioCom.proventosResults.benefit - cenarioSem.proventosResults.benefit)} /mês</span>
                   </div>
                 </div>
-              </div>
+              ) : (() => {
+                const ruleSem = cenarioSem.regrasResults.find((r: any) => r.isVantajosa) || cenarioSem.regrasResults.find((r: any) => r.aplicavel);
+                const ruleCom = cenarioCom.regrasResults.find((r: any) => r.isVantajosa) || cenarioCom.regrasResults.find((r: any) => r.aplicavel);
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Data de Elegibilidade Mais Vantajosa</span>
+                        <div className="mt-1 flex items-baseline justify-between gap-2">
+                          <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
+                          <strong className="text-sm font-mono text-gray-800">{ruleSem?.aplicavel ? formatarData(ruleSem.data) : 'Pendente'}</strong>
+                        </div>
+                        <div className="flex items-baseline justify-between pt-1 gap-2">
+                          <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
+                          <strong className="text-sm font-mono text-amber-700">{ruleCom?.aplicavel ? formatarData(ruleCom.data) : 'Pendente'}</strong>
+                        </div>
+                      </div>
+                      <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
+                        {ruleCom?.nome ? `Regra mais vantajosa com simulação: ${ruleCom.nome}.` : 'Comparativo de datas de elegibilidade entre os cenários.'}
+                      </div>
+                    </div>
+
+                    <div className="bg-white/90 p-4 rounded-lg border border-amber-200 flex flex-col justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Tempo Total de Contribuição</span>
+                        <div className="mt-1 flex items-baseline justify-between gap-2">
+                          <span className="text-xs font-semibold text-gray-500">Apenas Efetivado:</span>
+                          <strong className="text-xs font-mono text-gray-800">{formatarTempo(Math.floor(cenarioSem.totalDays || 0))}</strong>
+                        </div>
+                        <div className="flex items-baseline justify-between pt-1 gap-2">
+                          <span className="text-xs font-semibold text-amber-800">Com Simulado:</span>
+                          <strong className="text-xs font-mono text-amber-700">{formatarTempo(Math.floor(cenarioCom.totalDays || 0))}</strong>
+                        </div>
+                      </div>
+                      <div className="text-[10px] bg-amber-50 rounded p-1.5 text-amber-900 font-medium">
+                        Cálculo considerando apenas datas e tempos averbados/simulados.
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
           {opts.regras && (
             <div className="space-y-4">
-              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">1. Elegibilidade e Regras de Transição (IPMC)</h4>
+              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">{secRegrasNum}. Elegibilidade e Regras de Transição (IPMC)</h4>
               <div className="grid grid-cols-1 gap-4">
                 {regrasResults.map((r: any, i: number) => (
                   <div key={i} className={`bg-white border rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 relative overflow-hidden ${r.aplicavel ? r.isVantajosa ? 'border-amber-300 bg-amber-50/15 border-l-6 border-l-amber-400' : 'border-emerald-200 border-l-6 border-l-emerald-600' : 'border-red-200 border-l-6 border-l-red-500 opacity-85'}`}>
@@ -3530,7 +3649,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
           {opts.ge && (
             <div className="space-y-4">
-              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">2. Gratificação Especial (GE)</h4>
+              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">{secGeNum}. Gratificação Especial (GE)</h4>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-gray-50 rounded-xl border border-gray-200 p-5 space-y-3">
@@ -3564,7 +3683,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
 
           {opts.proventos && (
             <div className="space-y-6">
-              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">3. Estimativa de Proventos a Conceder</h4>
+              <h4 className="text-lg font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2 uppercase tracking-wider">{secProvNum}. Estimativa de Proventos a Conceder</h4>
 
               {proventosResults.optimizationResult && proventosResults.optimizationResult.bestK > 0 ? (() => {
                 const opt = proventosResults.optimizationResult;
@@ -4261,11 +4380,56 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
   return (
     <div className="space-y-6">
       <h2 className="text-sm font-bold text-[#004b8d] border-l-4 border-[#004b8d] pl-2.5 uppercase tracking-wider">Executar Simulação</h2>
-      <p className="text-sm text-gray-600">Selecione os módulos que deseja executar combinados em um único relatório para este servidor (<strong>{sim.nome || 'Não identificado'}</strong>, Matrícula: {sim.matricula || '-'}).</p>
+      <p className="text-sm text-gray-600">Selecione os módulos que deseja executar para este servidor (<strong>{sim.nome || 'Não identificado'}</strong>, Matrícula: {sim.matricula || '-'}).</p>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => setOpts({ regras: true, proventos: true, ge: true })}
+          className={`text-left p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+            opts.proventos
+              ? 'border-[#004b8d] bg-blue-50/60 shadow-xs'
+              : 'border-gray-200 bg-white hover:border-gray-300'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-bold text-sm text-[#004b8d]">
+            <TrendingUp size={16} /> Simulação Completa (Datas + Proventos)
+          </div>
+          <p className="text-xs text-gray-600 mt-1">
+            Calcula elegibilidade, datas previstas, gratificações (GE) e estimativa de proventos.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOpts({ regras: true, proventos: false, ge: false })}
+          className={`text-left p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+            !opts.proventos && !opts.ge
+              ? 'border-emerald-700 bg-emerald-50/70 shadow-xs'
+              : 'border-gray-200 bg-white hover:border-gray-300'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
+            <Clock size={16} /> Apenas Datas e Regras (Sem Provento)
+          </div>
+          <p className="text-xs text-gray-600 mt-1">
+            Gera somente tempos de contribuição, regras e datas de aposentadoria, omitindo valores financeiros.
+          </p>
+        </button>
+      </div>
 
       <div className="space-y-2 bg-gray-50 border border-gray-200 p-4 rounded-xl shadow-xs">
-        <label className="flex items-center gap-2 text-sm font-bold cursor-pointer hover:bg-gray-100 p-2 rounded transition-all"><input type="checkbox" checked={opts.regras} onChange={(e) => setOpts(p => ({...p, regras: e.target.checked}))} className="w-4 h-4 text-[#004b8d]" />Regras de Aposentadoria e Elegibilidade</label>
-        <label className="flex items-center gap-2 text-sm font-bold cursor-pointer hover:bg-gray-100 p-2 rounded transition-all"><input type="checkbox" checked={opts.proventos} onChange={(e) => setOpts(p => ({...p, proventos: e.target.checked}))} className="w-4 h-4 text-[#004b8d]" />Simulação de Proventos e Salário de Benefício</label>
+        <label className="flex items-center gap-2 text-sm font-bold cursor-pointer hover:bg-gray-100 p-2 rounded transition-all">
+          <input type="checkbox" checked={opts.regras} onChange={(e) => setOpts(p => ({...p, regras: e.target.checked}))} className="w-4 h-4 text-[#004b8d]" />
+          Regras de Aposentadoria, Datas e Elegibilidade
+        </label>
+        <label className="flex items-center justify-between gap-2 text-sm font-bold cursor-pointer hover:bg-gray-100 p-2 rounded transition-all">
+          <span className="flex items-center gap-2">
+            <input type="checkbox" checked={opts.proventos} onChange={(e) => setOpts(p => ({...p, proventos: e.target.checked}))} className="w-4 h-4 text-[#004b8d]" />
+            Gerar Simulação de Proventos e Salário de Benefício
+          </span>
+          <span className="text-[11px] font-medium text-gray-500 hidden sm:inline">Desmarque para gerar apenas as datas</span>
+        </label>
         <label className="flex items-center gap-2 text-sm font-bold cursor-pointer hover:bg-gray-100 p-2 rounded transition-all">
           <input type="checkbox" checked={opts.ge} onChange={(e) => setOpts(p => ({...p, ge: e.target.checked}))} className="w-4 h-4 text-[#004b8d]" />
           Gratificação Especial (GE)
@@ -4273,7 +4437,9 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       </div>
 
       <div className="pt-4 flex flex-col sm:flex-row gap-4">
-        <button className="flex-1 bg-emerald-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-emerald-700 transition-all shadow-md uppercase tracking-wide flex justify-center items-center gap-2 cursor-pointer" onClick={() => setShowReport(true)}>Gerar Relatório Integrado</button>
+        <button className="flex-1 bg-emerald-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-emerald-700 transition-all shadow-md uppercase tracking-wide flex justify-center items-center gap-2 cursor-pointer" onClick={() => setShowReport(true)}>
+          {opts.proventos ? 'Gerar Relatório Integrado' : 'Gerar Simulação Apenas de Datas'}
+        </button>
       </div>
 
       {/* MODAL PARA EMISSÃO DA CERTIDÃO OFICIAL */}
