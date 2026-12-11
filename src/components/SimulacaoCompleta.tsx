@@ -35,7 +35,8 @@ import {
   getDraftSimulation, 
   saveDraftSimulation, 
   createNewSimulation,
-  saveSimulation
+  saveSimulation,
+  isIncorporacaoServicoPublico
 } from '../utils/simulationsStore';
 import { getSavedCareerData, getSavedFatoresINSS, getSavedFGValues, getSavedSalaryCaps, getPatternForCareer } from '../utils/settingsStore';
 import { exportToPDF, exportToExcel } from '../utils/exportHelpers';
@@ -571,7 +572,7 @@ export function StepCarreira({ sim, updateSim }: { sim: UnifiedSimulation, updat
         }
 
         const averbAnterior = (sim.incorporacoes || []).find((inc: any) => {
-          if (inc.tipo !== 'all-effects' || !inc.dataInicio) return false;
+          if (!isIncorporacaoServicoPublico(inc) || !inc.dataInicio) return false;
           const dInc = new Date(inc.dataInicio + 'T00:00:00');
           return !isNaN(dInc.getTime()) && dInc < dIng;
         });
@@ -589,7 +590,7 @@ export function StepCarreira({ sim, updateSim }: { sim: UnifiedSimulation, updat
               <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-2.5 text-[11px] flex items-start gap-2">
                 <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600" />
                 <span>
-                  Há averbação <strong>"Para todos os efeitos"</strong> com início em{' '}
+                  Há averbação marcada como <strong>Tempo de Serviço Público</strong> com início em{' '}
                   <strong>{new Date(averbAnterior.dataInicio + 'T00:00:00').toLocaleDateString('pt-BR')}</strong> (anterior ao ingresso na CMC).
                   Caso seja serviço público efetivo ininterrupto, informe a data do primeiro ingresso público no campo <em>Ingresso Serviço Público (CMC)</em> para correto enquadramento na regra de proventos.
                 </span>
@@ -987,7 +988,8 @@ export function StepTempos({ sim, updateSim, hideAfastamentos = false }: { sim: 
         needsUpdate: true, 
         status: 'efetivada', 
         useDates: false, 
-        nome: '' 
+        nome: '',
+        ehServicoPublico: false
       }
     ]);
     setExpandedIndices(prev => ({ ...prev, [nextIdx]: true }));
@@ -1022,6 +1024,8 @@ export function StepTempos({ sim, updateSim, hideAfastamentos = false }: { sim: 
   const updateIncorporacao = (index: number, field: string, value: any) => {
     const newInc = [...sim.incorporacoes];
     
+    const prevTipo = newInc[index].tipo;
+
     if (field === 'useDates') {
       const updatedItem = { ...newInc[index], useDates: value };
       if (value) {
@@ -1039,6 +1043,17 @@ export function StepTempos({ sim, updateSim, hideAfastamentos = false }: { sim: 
       newInc[index] = { ...newInc[index], [field]: value };
     }
     
+    // Keep tipo and ehServicoPublico synchronized cleanly
+    if (field === 'tipo') {
+      if (value === 'all-effects') {
+        newInc[index].ehServicoPublico = true;
+      } else if (prevTipo === 'all-effects') {
+        newInc[index].ehServicoPublico = false;
+      }
+    } else if (field === 'ehServicoPublico' && value === false && newInc[index].tipo === 'all-effects') {
+      newInc[index].tipo = 'contribution-only';
+    }
+
     // If pre-1994, force value to empty string
     if (field === 'tipo' && value === 'pre-1994') {
       newInc[index].valor = '';
@@ -1283,6 +1298,16 @@ export function StepTempos({ sim, updateSim, hideAfastamentos = false }: { sim: 
                           {row.tipo === 'all-effects' && 'Todos Efeitos'}
                           {row.tipo === 'pre-1994' && 'Tempo Pré-1994'}
                         </span>
+
+                        {isIncorporacaoServicoPublico(row) ? (
+                          <span className="text-[9px] bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold uppercase px-1.5 py-0.5 rounded-md tracking-wider">
+                            Serviço Público
+                          </span>
+                        ) : (
+                          <span className="text-[9px] bg-slate-100 text-slate-600 border border-slate-200 font-bold uppercase px-1.5 py-0.5 rounded-md tracking-wider">
+                            INSS / Privado
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1582,7 +1607,7 @@ export function StepTempos({ sim, updateSim, hideAfastamentos = false }: { sim: 
                         );
                       })()}
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-gray-100">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-gray-100">
                         {/* Tipo */}
                         <div className="flex flex-col gap-1">
                           <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Tipo Incorporação</label>
@@ -1595,6 +1620,37 @@ export function StepTempos({ sim, updateSim, hideAfastamentos = false }: { sim: 
                             <option value="all-effects">Para todos os efeitos</option>
                             <option value="pre-1994">Apenas tempo - Pré 07/1994</option>
                           </select>
+                        </div>
+
+                        {/* É Tempo de Serviço Público? */}
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                            É Tempo de Serviço Público?
+                          </label>
+                          <div className="flex bg-gray-100 p-0.5 rounded-lg border border-gray-200">
+                            <button
+                              type="button"
+                              onClick={() => updateIncorporacao(idx, 'ehServicoPublico', false)}
+                              className={`text-[10px] font-bold flex-1 py-1.5 px-2 rounded-md transition-all cursor-pointer ${
+                                !isIncorporacaoServicoPublico(row)
+                                  ? 'bg-[#004b8d] text-white shadow-xs'
+                                  : 'text-gray-500 hover:text-gray-800'
+                              }`}
+                            >
+                              Não (INSS / Privado)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateIncorporacao(idx, 'ehServicoPublico', true)}
+                              className={`text-[10px] font-bold flex-1 py-1.5 px-2 rounded-md transition-all cursor-pointer ${
+                                isIncorporacaoServicoPublico(row)
+                                  ? 'bg-indigo-700 text-white shadow-xs'
+                                  : 'text-gray-500 hover:text-gray-800'
+                              }`}
+                            >
+                              Sim (Serviço Público)
+                            </button>
+                          </div>
                         </div>
 
                         {/* Status */}
@@ -2211,7 +2267,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
       return new Date();
     }
     const calculatedDiasINSS = (sim.incorporacoes || []).reduce((acc: number, inc: any) => {
-      if (inc.tipo === 'contribution-only' || inc.tipo === 'pre-1994') {
+      if (!isIncorporacaoServicoPublico(inc)) {
         if (inc.useDates && inc.dataInicio && inc.dataFim) {
           const d1 = new Date(inc.dataInicio + 'T12:00:00');
           const d2 = new Date(inc.dataFim + 'T12:00:00');
@@ -2226,7 +2282,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     }, 0);
 
     const calculatedDiasSP = (sim.incorporacoes || []).reduce((acc: number, inc: any) => {
-      if (inc.tipo === 'all-effects') {
+      if (isIncorporacaoServicoPublico(inc)) {
         if (inc.useDates && inc.dataInicio && inc.dataFim) {
           const d1 = new Date(inc.dataInicio + 'T12:00:00');
           const d2 = new Date(inc.dataFim + 'T12:00:00');
@@ -2352,7 +2408,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
   // --- FUNÇÃO CENTRALIZADA DE CÁLCULO DE CENÁRIO ---
   const calcularResultadosParaCenario = React.useCallback((activeIncs: typeof sim.incorporacoes, preferredRuleName?: string | null) => {
     const calculatedDiasINSS = activeIncs.reduce((acc, inc) => {
-      if (inc.tipo === 'contribution-only' || inc.tipo === 'pre-1994') {
+      if (!isIncorporacaoServicoPublico(inc)) {
         if (inc.useDates && inc.dataInicio && inc.dataFim) {
           const d1 = new Date(inc.dataInicio + 'T12:00:00');
           const d2 = new Date(inc.dataFim + 'T12:00:00');
@@ -2367,7 +2423,7 @@ export function StepGerar({ sim, initialShowReport = false }: { sim: UnifiedSimu
     }, 0);
 
     const calculatedDiasSP = activeIncs.reduce((acc, inc) => {
-      if (inc.tipo === 'all-effects') {
+      if (isIncorporacaoServicoPublico(inc)) {
         if (inc.useDates && inc.dataInicio && inc.dataFim) {
           const d1 = new Date(inc.dataInicio + 'T12:00:00');
           const d2 = new Date(inc.dataFim + 'T12:00:00');

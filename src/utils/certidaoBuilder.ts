@@ -407,12 +407,22 @@ export function extrairTemposIncorporacoes(
       continue;
     }
 
+    const isCLT =
+      (t.includes('clt') || n.includes('clt')) &&
+      !t.includes('municipal') &&
+      !n.includes('municipal');
+
+    const isExplicitSP = inc.ehServicoPublico === true;
+    const isExplicitPriv = inc.ehServicoPublico === false;
+
     const isINSS =
-      t === 'contribution-only' ||
-      t === 'pre-1994' ||
-      t.includes('inss') ||
-      t.includes('rgps') ||
-      (t !== 'all-effects' && (n.includes('inss') || n.includes('rgps')));
+      !isExplicitSP &&
+      (isExplicitPriv ||
+        t === 'contribution-only' ||
+        t === 'pre-1994' ||
+        t.includes('inss') ||
+        t.includes('rgps') ||
+        (t !== 'all-effects' && (n.includes('inss') || n.includes('rgps'))));
     if (isINSS) {
       diasINSSIncs += dias;
       if (dias > 0) {
@@ -457,16 +467,13 @@ export function extrairTemposIncorporacoes(
       continue;
     }
 
-    const isCLT =
-      (t.includes('clt') || n.includes('clt')) &&
-      !t.includes('municipal') &&
-      !n.includes('municipal');
     if (isCLT) {
       diasOutrasCLT += dias;
       continue;
     }
 
     const isEstatutario =
+      isExplicitSP ||
       t === 'all-effects' ||
       ((t.includes('estatut') || n.includes('estatut')) && !t.includes('cmc') && !n.includes('cmc'));
     if (isEstatutario) {

@@ -40,6 +40,7 @@ export interface UnifiedSimulation {
     dataFim?: string;
     useDates?: boolean;
     periodoDescricao?: string;
+    ehServicoPublico?: boolean;
   }[];
   
   // Tempos
@@ -56,6 +57,15 @@ export interface UnifiedSimulation {
   // Metadata
   createdAt: string;
   updatedAt: string;
+}
+
+export function isIncorporacaoServicoPublico(
+  inc?: { tipo?: string; ehServicoPublico?: boolean } | null
+): boolean {
+  if (!inc) return false;
+  if (typeof inc.ehServicoPublico === 'boolean') return inc.ehServicoPublico;
+  const t = (inc.tipo || '').toLowerCase();
+  return t === 'all-effects' || t.includes('estatut');
 }
 
 const STORAGE_KEY = 'dgep_unified_simulations';

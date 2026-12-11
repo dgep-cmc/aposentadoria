@@ -680,8 +680,18 @@ export default function GeradorCertidao({
 
     const incs = Array.isArray(baseSim.incorporacoes) ? baseSim.incorporacoes : [];
     const isInssInc = (inc: UnifiedSimulation['incorporacoes'][number]) => {
+      if (inc.ehServicoPublico === true) return false;
       const t = (inc.tipo || '').toLowerCase();
       const n = (inc.nome || '').toLowerCase();
+      const isNonInss =
+        t.includes('falta') || t.includes('suspens') || t.includes('penalidade') ||
+        n.includes('falta') || n.includes('suspens') ||
+        t.includes('licenca') || t.includes('licença') || t.includes('premio') ||
+        t.includes('prêmio') || t.includes('ficto') || t.includes('fícto') ||
+        n.includes('licença') || n.includes('licenca') || n.includes('premio') || n.includes('prêmio') ||
+        t.includes('recibado') || n.includes('recibado');
+      if (isNonInss) return false;
+      if (inc.ehServicoPublico === false) return true;
       return (
         t === 'contribution-only' ||
         t === 'pre-1994' ||
